@@ -1,12 +1,19 @@
 .env
-.env.local
-.env.*.local
+.env.*
+
+!.env.example
+!.env.ejemplo
 
 venv/
+.venv/
 env/
+
 __pycache__/
 *.py[cod]
-*.pyo
+
+certs/
+*.key
+*.pem
 
 .vscode/
 
