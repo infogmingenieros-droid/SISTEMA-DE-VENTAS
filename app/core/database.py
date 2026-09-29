@@ -1,35 +1,53 @@
-from sqlalchemy import create_engine, text
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from collections.abc import Generator
+from pathlib import Path
+
+from sqlalchemy import URL, create_engine
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
 from app.core.config import settings
 
-DATABASE_URL = (
-    f"mysql+pymysql://{settings.DB_USER}:{settings.DB_PASSWORD}"
-    f"@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
-)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-connect_args = {}
-if settings.DB_SSL_CA:
-    connect_args["ssl"] = {"ca": settings.DB_SSL_CA}
+# Tiempos de espera base (siempre activos)
+connect_args: dict = {
+    "connect_timeout": 10,
+    "read_timeout": 15,
+    "write_timeout": 15,
+}
+
+ca_setting = (settings.DB_SSL_CA or "").strip()
+if ca_setting:
+    ca_path = Path(ca_setting).expanduser()
+    if not ca_path.is_absolute():
+        ca_path = PROJECT_ROOT / ca_path
+    if ca_path.is_file():
+        connect_args["ssl_ca"] = str(ca_path)
+        connect_args["ssl_verify_cert"] = True
+        connect_args["ssl_verify_identity"] = True
+
+DATABASE_URL = URL.create(
+    drivername="mysql+pymysql",
+    username=settings.DB_USER,
+    password=settings.DB_PASSWORD,
+    host=settings.DB_HOST,
+    port=settings.DB_PORT,
+    database=settings.DB_NAME,
+    query={"charset": "utf8mb4"},
+)
 
 engine = create_engine(
     DATABASE_URL,
     connect_args=connect_args,
-    echo=True 
+    pool_pre_ping=True,       
+    echo=False,              
+    hide_parameters=True,     
 )
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
+SessionLocal = sessionmaker(bind=engine, autoflush=False)
 Base = declarative_base()
 
-def get_db():
-    """
-    Generador de sesión de BD.
-    FastAPI lo usa como dependencia inyectable en cada endpoint.
-    Garantiza que la sesión siempre se cierre aunque ocurra un error.
-    """
-    db = SessionLocal()
-    try:
+
+def get_db() -> Generator[Session, None, None]:
+    """Entrega una sesion por solicitud y siempre la cierra."""
+    with SessionLocal() as db:
         yield db
-    finally:
-        db.close()

@@ -1,21 +1,28 @@
+# Variables de entorno 
 .env
 .env.*
-
 !.env.example
 !.env.ejemplo
-
+# Entorno virtual
 venv/
 .venv/
 env/
-
+# Python compilado
 __pycache__/
 *.py[cod]
-
+# Certificados SSL
 certs/
 *.key
 *.pem
-
+*.crt
+# Logs
+*.log
+# Tests
+.pytest_cache/
+.coverage
+htmlcov/
+# IDE
 .vscode/
-
+# OS
 .DS_Store
 Thumbs.db
