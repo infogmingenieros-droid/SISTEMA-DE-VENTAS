@@ -1,26 +1,45 @@
+import logging
+
 from fastapi import FastAPI, Depends
-from sqlalchemy.orm import Session
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.core.database import get_db
-from app.api.v1 import comprobante
+from app.api.v1 import comprobante, clientes
+
+logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(
     title="GM Ventas Backend",
-    description="Sistema interno de Ventas y Facturación - GM Ingenieros y Consultores",
-    version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    version="0.1.0",
+    description="API interna de ventas para GM Ingenieros y Consultores",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(comprobante.router, prefix="/api/v1")
+app.include_router(clientes.router, prefix="/api/v1")
 
 
-@app.get("/", tags=["Sistema"])
+@app.get("/")
 def root():
-    return {"sistema": "GM Ventas Backend", "version": "1.0.0", "estado": "activo"}
+    return {"message": "GM Ventas Backend activo"}
 
 
-@app.get("/ping-db", tags=["Sistema"])
+@app.get("/ping-db")
 def ping_db(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
-    return {"base_de_datos": "conectada", "mensaje": "pong"}
+    try:
+        db.execute(text("SELECT 1"))
+        return {"db": "ok"}
+    except Exception as exc:
+        return {"db": "error", "detalle": str(exc)}
