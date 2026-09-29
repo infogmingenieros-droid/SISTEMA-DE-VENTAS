@@ -1,7 +1,8 @@
 from typing import Any
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session
-from app.models.comprobante import Comprobante, TipoComprobante
+from app.models.comprobante import Comprobante, ComprobanteConcepto,Proyecto,TipoComprobante
+from app.models.contratante import Contratante,ContratanteDireccion
 
 def _base_select():
     return (
@@ -51,8 +52,184 @@ def obtener_comprobante_por_id(
     db: Session,
     id_comprobante: int,
 ) -> dict[str, Any] | None:
-    consulta = _base_select().where(
-        Comprobante.id_comprobante == id_comprobante
+    
+    # 1. CABECERA + CLIENTE + DIRECCIÓN + PROYECTO
+
+    consulta = (
+        select(
+            Comprobante.id_comprobante,
+            TipoComprobante.codigo_sunat,
+
+            case(
+                (
+                    TipoComprobante.codigo_sunat == "01",
+                    "FACTURA",
+                ),
+                else_="NC",
+            ).label("tipo_comprobante"),
+
+            Comprobante.serie,
+            Comprobante.correlativo,
+            Comprobante.fecha_emision,
+            Comprobante.valor_venta,
+            Comprobante.tasa_igv,
+            Comprobante.igv,
+            Comprobante.total,
+            Comprobante.moneda,
+
+            Contratante.id_contratante,
+            Contratante.nombre_empresa,
+            Contratante.tipo,
+            Contratante.nro_documento,
+
+            ContratanteDireccion.id_direccion,
+            ContratanteDireccion.direccion,
+
+            Proyecto.id_proyecto,
+            Proyecto.nombre.label("nombre_proyecto"),
+            Proyecto.servicio,
+        )
+
+        .join(
+            TipoComprobante,
+            TipoComprobante.id_tipo_comprobante
+            == Comprobante.id_tipo_comprobante,
+        )
+
+        .join(
+            Contratante,
+            Contratante.id_contratante
+            == Comprobante.id_contratante,
+        )
+
+        .outerjoin(
+            ContratanteDireccion,
+            (
+                (ContratanteDireccion.id_direccion
+                 == Comprobante.id_direccion)
+                &
+                (ContratanteDireccion.id_contratante
+                 == Comprobante.id_contratante)
+            ),
+        )
+
+        .outerjoin(
+            Proyecto,
+            Proyecto.id_proyecto
+            == Comprobante.id_proyecto,
+        )
+
+        .where(
+            Comprobante.id_comprobante
+            == id_comprobante
+        )
     )
-    fila = db.execute(consulta).mappings().first()
-    return dict(fila) if fila else None
+
+    fila = db.execute(
+        consulta
+    ).mappings().first()
+
+    if fila is None:
+        return None
+
+    fila = dict(fila)
+
+    # 2. CONSTRUIR OBJETO CLIENTE
+    
+    cliente = {
+        "id_contratante": fila["id_contratante"],
+        "nombre_empresa": fila["nombre_empresa"],
+        "tipo": fila["tipo"],
+        "nro_documento": fila["nro_documento"],
+    }
+
+    # 3. DIRECCIÓN
+
+    direccion = None
+
+    if fila["id_direccion"] is not None:
+        direccion = {
+            "id_direccion": fila["id_direccion"],
+            "direccion": fila["direccion"],
+        }
+
+    # 4. PROYECTO
+
+    proyecto = None
+
+    if fila["id_proyecto"] is not None:
+        proyecto = {
+            "id_proyecto": fila["id_proyecto"],
+            "nombre": fila["nombre_proyecto"],
+            "servicio": fila["servicio"],
+        }
+
+    # 5. CONCEPTOS
+
+    conceptos_consulta = (
+        select(
+            ComprobanteConcepto.id_comprobante_concepto,
+            ComprobanteConcepto.orden_detalle,
+            ComprobanteConcepto.clasificacion_servicio,
+            ComprobanteConcepto.descripcion,
+            ComprobanteConcepto.cantidad,
+            ComprobanteConcepto.unidad_medida,
+            ComprobanteConcepto.valor_unitario,
+            ComprobanteConcepto.importe,
+        )
+        .where(
+            ComprobanteConcepto.id_comprobante
+            == id_comprobante
+        )
+        .order_by(
+            ComprobanteConcepto.orden_detalle,
+            ComprobanteConcepto.id_comprobante_concepto,
+        )
+    )
+
+    conceptos = [
+        dict(concepto)
+        for concepto
+        in db.execute(
+            conceptos_consulta
+        ).mappings().all()
+    ]
+
+    # 6. RESPUESTA
+
+    return {
+        "id_comprobante": fila["id_comprobante"],
+        "codigo_sunat": fila["codigo_sunat"],
+        "tipo_comprobante": fila["tipo_comprobante"],
+        "serie": fila["serie"],
+        "correlativo": fila["correlativo"],
+        "fecha_emision": fila["fecha_emision"],
+        "valor_venta": fila["valor_venta"],
+        "tasa_igv": fila["tasa_igv"],
+        "igv": fila["igv"],
+        "total": fila["total"],
+        "moneda": fila["moneda"],
+
+        "cliente": cliente,
+        "direccion": direccion,
+        "proyecto": proyecto,
+        "conceptos": conceptos,
+    }
+
+
+def listar_tipos_comprobante(
+    db: Session,
+) -> list[dict[str, Any]]:
+    consulta = (
+        select(
+            TipoComprobante.id_tipo_comprobante,
+            TipoComprobante.codigo_sunat,
+            TipoComprobante.descripcion,
+        )
+        .order_by(TipoComprobante.codigo_sunat)
+    )
+
+    return [
+        dict(fila)
+        for fila in db.execute(consulta).mappings().all()
+    ]
