@@ -33,7 +33,10 @@ app.include_router(clientes.router, prefix="/api/v1")
 
 @app.get("/")
 def root():
-    return {"message": "GM Ventas Backend activo"}
+    return {
+        "sistema": "GM Ventas Backend",
+        "estado": "activo"
+    }
 
 
 @app.get("/ping-db")

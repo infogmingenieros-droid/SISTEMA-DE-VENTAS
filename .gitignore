@@ -10,6 +10,7 @@ env/
 # Python compilado
 __pycache__/
 *.py[cod]
+.pytest_cache/
 # Certificados SSL
 certs/
 *.key
