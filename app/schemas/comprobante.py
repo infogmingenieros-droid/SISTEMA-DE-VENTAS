@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 from typing import Literal
+
 from pydantic import BaseModel, computed_field
 
 
@@ -23,12 +24,19 @@ class ComprobanteResumen(BaseModel):
         return f"{self.serie}-{self.correlativo.zfill(8)}"
 
 
+# ============================================================
+# TIPO DE COMPROBANTE
+# ============================================================
+
 class TipoComprobanteResumen(BaseModel):
     id_tipo_comprobante: int
     codigo_sunat: str
     descripcion: str
 
+
+# ============================================================
 # CLIENTE DENTRO DEL COMPROBANTE
+# ============================================================
 
 class ClienteEnComprobante(BaseModel):
     id_contratante: int
@@ -36,13 +44,19 @@ class ClienteEnComprobante(BaseModel):
     tipo: str | None
     nro_documento: str | None
 
+
+# ============================================================
 # DIRECCIÓN HISTÓRICA UTILIZADA EN EL COMPROBANTE
+# ============================================================
 
 class DireccionEnComprobante(BaseModel):
     id_direccion: int
     direccion: str
 
+
+# ============================================================
 # PROYECTO DEL COMPROBANTE
+# ============================================================
 
 class ProyectoEnComprobante(BaseModel):
     id_proyecto: int
@@ -50,7 +64,9 @@ class ProyectoEnComprobante(BaseModel):
     servicio: str | None
 
 
+# ============================================================
 # LÍNEA / CONCEPTO DEL COMPROBANTE
+# ============================================================
 
 class ConceptoEnComprobante(BaseModel):
     id_comprobante_concepto: int
@@ -62,10 +78,45 @@ class ConceptoEnComprobante(BaseModel):
     valor_unitario: Decimal | None
     importe: Decimal | None
 
+
+# ============================================================
+# NOTA DE CRÉDITO
+# ============================================================
+
+class NotaCreditoEnComprobante(BaseModel):
+    id_comprobante_nc: int
+    id_comprobante_referencia: int
+    tipo_afectacion: str
+    afecta_saldo: bool
+    motivo: str | None
+
+
+# ============================================================
+# COMPROBANTE REFERENCIADO POR LA NC
+# ============================================================
+
+class ComprobanteReferencia(BaseModel):
+    id_comprobante: int
+    codigo_sunat: str
+    tipo_comprobante: str
+    serie: str
+    correlativo: str
+
+    @computed_field
+    @property
+    def numero_comprobante(self) -> str:
+        return f"{self.serie}-{self.correlativo.zfill(8)}"
+
+
+# ============================================================
 # RESPUESTA COMPLETA DEL COMPROBANTE
+# ============================================================
 
 class ComprobanteDetalle(ComprobanteResumen):
     cliente: ClienteEnComprobante | None
     direccion: DireccionEnComprobante | None
     proyecto: ProyectoEnComprobante | None
     conceptos: list[ConceptoEnComprobante]
+
+    nota_credito: NotaCreditoEnComprobante | None
+    comprobante_referencia: ComprobanteReferencia | None

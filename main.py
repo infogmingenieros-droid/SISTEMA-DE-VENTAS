@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.v1 import comprobante, clientes
+from app.api.v1 import comprobante, clientes, detraccion
 
 logging.basicConfig(level=logging.INFO)
 
@@ -29,6 +29,10 @@ app.add_middleware(
 
 app.include_router(comprobante.router, prefix="/api/v1")
 app.include_router(clientes.router, prefix="/api/v1")
+app.include_router(
+    detraccion.router,
+    prefix="/api/v1",
+)
 
 
 @app.get("/")
