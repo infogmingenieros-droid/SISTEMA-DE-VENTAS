@@ -1,6 +1,7 @@
 import pytest
 
-from tests.soporte.esquema import RUTA_ESQUEMA, recrear_base_pruebas, sentencias_sql
+from app.herramientas.sql import sentencias_sql
+from tests.soporte.esquema import RUTA_ESQUEMA, recrear_base_pruebas
 
 
 def test_divide_respetando_delimitadores_y_quita_definer() -> None:
