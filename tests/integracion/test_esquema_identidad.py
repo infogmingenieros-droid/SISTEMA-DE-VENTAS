@@ -5,10 +5,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+import app.models  # noqa: F401 - registra todas las tablas en Base
 from app.core.database import Base
 from app.herramientas.migraciones import descubrir
-from app.models import auditoria as _auditoria  # noqa: F401 - registra la tabla en Base
-from app.models import identidad as _identidad  # noqa: F401
 from app.seguridad.permisos import Permiso, Rol
 from tests.integracion import fabricas as f
 
@@ -102,9 +101,14 @@ def test_migraciones_registradas_con_su_checksum(db: Session) -> None:
 
 @pytest.mark.parametrize(
     "tabla",
-    [t for t in Base.metadata.tables if t.startswith(("iam_", "aud_"))],
+    [
+        t
+        for t in Base.metadata.tables
+        if t.startswith(("iam_", "aud_", "cat_", "par_", "fac_", "tes_"))
+        or t == "notacredito_referencia"
+    ],
 )
-def test_modelos_orm_coinciden_con_la_base(db: Session, tabla: str) -> None:
+def test_modelos_orm_de_tablas_propias_coinciden_con_la_base(db: Session, tabla: str) -> None:
     en_base = _valores(
         db,
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS "

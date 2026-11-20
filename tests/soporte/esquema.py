@@ -43,6 +43,9 @@ def recrear_base_pruebas(
     total = 0
     try:
         with conexion.cursor() as cursor:
+            # La base de pruebas es desechable: no se replica ni necesita binlog, y así
+            # cada sentencia DDL evita una escritura sincrónica a disco.
+            cursor.execute("SET SESSION sql_log_bin = 0")
             cursor.execute(f"DROP DATABASE IF EXISTS `{nombre_bd}`")
             cursor.execute(
                 f"CREATE DATABASE `{nombre_bd}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
