@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import salud
-from app.api.v1 import clientes, comprobante, detraccion
+from app.api.v1 import auditoria, autenticacion, clientes, comprobante, detraccion, roles, usuarios
 from app.core.config import VERSION, Settings, settings
 from app.core.errores import registrar_manejadores
 from app.core.middleware import CABECERA_REQUEST_ID, MiddlewareTrazabilidad
@@ -16,6 +16,11 @@ API del sistema de ventas y facturación de **GM Ingenieros y Consultores S.A.C.
 **Errores:** todas las respuestas de error usan el formato estándar
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`) e incluyen
 un `request_id` que también se devuelve en la cabecera `X-Request-ID`.
+
+**Autenticación:** `POST /api/v1/auth/login` devuelve un token de acceso de vida corta
+(cabecera `Authorization: Bearer <token>`) y fija una cookie `httpOnly` con el token de
+refresco, que se canjea en `POST /api/v1/auth/refrescar`. Cada endpoint exige un permiso
+(`modulo:accion`); los permisos del usuario se consultan en `GET /api/v1/auth/yo`.
 """
 
 
@@ -35,8 +40,9 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.CORS_ORIGENES,
-        allow_credentials=False,
-        allow_methods=["GET"],
+        # Credenciales: la cookie httpOnly del token de refresco.
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", CABECERA_REQUEST_ID],
         expose_headers=[CABECERA_REQUEST_ID],
     )
@@ -49,6 +55,10 @@ def crear_app(config: Settings = settings) -> FastAPI:
         return {"sistema": "GM Ventas Backend", "estado": "activo"}
 
     app.include_router(salud.router)
+    app.include_router(autenticacion.router, prefix="/api/v1")
+    app.include_router(usuarios.router, prefix="/api/v1")
+    app.include_router(roles.router, prefix="/api/v1")
+    app.include_router(auditoria.router, prefix="/api/v1")
     app.include_router(comprobante.router, prefix="/api/v1")
     app.include_router(clientes.router, prefix="/api/v1")
     app.include_router(detraccion.router, prefix="/api/v1")
