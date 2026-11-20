@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. El plan por fases está en curso.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos y auditoría. Siguiente: saneamiento del esquema y maestros.
 
 ## Stack
 
@@ -34,7 +34,13 @@ docker compose up -d
 # 3. Dependencias (uv instala Python 3.13 si hace falta)
 uv sync
 
-# 4. API en http://127.0.0.1:8000 (documentación interactiva en /docs)
+# 4. Migraciones de esquema pendientes (ver migrations/README.md)
+uv run python -m app.herramientas.migrar --aplicar
+
+# 5. Primer administrador (solo la primera vez; la clave se pide de forma oculta)
+uv run python -m app.herramientas.crear_admin --usuario <usuario> --correo <correo> --nombre "<Nombre>"
+
+# 6. API en http://127.0.0.1:8000 (documentación interactiva en /docs)
 uv run uvicorn main:app --reload
 ```
 
@@ -56,8 +62,34 @@ uv run pytest tests/unitarias/test_api_basica.py::test_raiz   # una sola prueba
 
 El CI ejecuta lint, formato, tipos y pruebas unitarias; luego la suite completa contra un MySQL 8.4 efímero, con una cobertura mínima del 90 %.
 
+## Seguridad: autenticación, permisos y auditoría
+
+**Sesión.** `POST /api/v1/auth/login` devuelve un token de acceso JWT de 15 minutos, que el frontend envía en `Authorization: Bearer`. También fija una cookie `httpOnly`, `Secure` y `SameSite` con el token de refresco: JavaScript no puede leerla. `POST /api/v1/auth/refrescar` canjea la cookie por un token nuevo y la **rota**. Si alguien presenta una cookie ya canjeada (señal de robo), se cierra la sesión completa. Una sesión dura como máximo 12 horas.
+
+**Validación en cada solicitud.** Además de la firma del token, la API comprueba en la base que el usuario siga activo y que su sesión no se haya cerrado. Los permisos también se leen de la base: un cambio de rol o una desactivación surten efecto de inmediato.
+
+**Contraseñas.** Se guardan con hash Argon2id; nunca se guardan ni se registran en claro. La política sigue NIST SP 800-63B: mínimo 12 caracteres, sin claves comunes y sin contener el usuario o el correo. Tras 5 intentos fallidos el usuario se bloquea 15 minutos. Un administrador puede desbloquearlo antes. Las claves asignadas por un administrador son temporales y deben cambiarse en el primer ingreso.
+
+**Permisos (RBAC).** Cada endpoint exige un permiso `modulo:accion`. Matriz aprobada:
+
+| Permiso | Administrador | Gerencia | Ventas | Contabilidad | Practicante |
+|---|:-:|:-:|:-:|:-:|:-:|
+| usuarios:gestionar, parametros:gestionar | ✔ | | | | |
+| auditoria:leer | ✔ | ✔ | | | |
+| clientes:leer, proyectos:leer, comprobantes:leer, detracciones:leer, cobranzas:leer, reportes:leer | ✔ | ✔ | ✔ | ✔ | asignable |
+| clientes:escribir, proyectos:escribir | ✔ | ✔ | ✔ | | |
+| comprobantes:borrador | ✔ | ✔ | ✔ | ✔ | |
+| comprobantes:emitir, comprobantes:anular, detracciones:gestionar | ✔ | ✔ | | ✔ | |
+| cobranzas:registrar, conciliacion:gestionar, ajustes:aprobar_menor | ✔ | ✔ | | ✔ | |
+| ajustes:aprobar_mayor, reportes:gerenciales | ✔ | ✔ | | | |
+
+Al Practicante se le asignan individualmente permisos de lectura de los módulos operativos que corresponda. La base de datos impide asignarle cualquier otro permiso.
+
+**Auditoría.** Cada inicio de sesión (exitoso o fallido), bloqueo, cierre de sesión y cambio administrativo queda en `aud_evento`. Cada evento registra quién lo hizo, qué cambió (antes y después), cuándo, desde qué IP y con qué `request_id`. El evento se guarda en la misma transacción que la operación, y los triggers de la base impiden modificarlo o borrarlo. Se consulta en `GET /api/v1/auditoria`.
+
 ## Convenciones de la API
 
+- **Autenticación:** `401` cuando falta la sesión o no es válida (cabecera `WWW-Authenticate: Bearer`); `403` cuando falta el permiso. El `codigo` distingue cada caso, por ejemplo `TOKEN_EXPIRADO`, `SESION_INVALIDA`, `USUARIO_BLOQUEADO`, `CAMBIO_CLAVE_REQUERIDO` o `PERMISO_DENEGADO`.
 - **Errores:** formato estándar [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`) con `type`, `title`, `status`, `detail`, `instance`, más `codigo` (estable, para el frontend), `request_id` y, en validaciones, `errores[]` con el campo inválido. Los detalles técnicos nunca se exponen.
 - **Trazabilidad:** cada respuesta incluye `X-Request-ID`. Si el cliente envía uno válido, se reutiliza. El mismo identificador aparece en los logs (formato JSON en producción).
 - **Reglas en la base:** cuando un trigger rechaza una operación (`SIGNAL 45000`), la API responde `422 REGLA_NEGOCIO` con el mensaje del trigger.
@@ -71,9 +103,12 @@ main.py              punto de entrada ASGI (uvicorn main:app)
 app/aplicacion.py    fábrica de la aplicación: middleware, manejadores de error y routers
 app/api/salud.py     endpoints de salud
 app/api/v1/          endpoints REST (versión 1)
+app/services/        casos de uso (reglas de negocio, transacciones y auditoría)
 app/crud/            consultas a la base de datos
-app/models/          mapeo ORM de las tablas existentes
+app/models/          mapeo ORM de las tablas
 app/schemas/         contratos de entrada y salida (Pydantic)
+app/seguridad/       contraseñas, tokens, catálogo de permisos y dependencias de autorización
+app/herramientas/    migraciones y creación del primer administrador (línea de comandos)
 app/core/            configuración, conexión, errores, registro (logs) y middleware
 migrations/          cambios de esquema en SQL numerado (ver migrations/README.md)
 docs/db/esquema.sql  esquema de referencia de la base (sin datos)
