@@ -1,8 +1,10 @@
 import logging
 from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
 from app.core.database import get_db
 from app.crud.cliente import (
     listar_clientes,
@@ -17,10 +19,10 @@ router = APIRouter(prefix="/clientes", tags=["Clientes"])
 
 @router.get("", response_model=list[ClienteResumen])
 def listar(
+    db: Annotated[Session, Depends(get_db)],
     numero_documento: Annotated[str | None, Query()] = None,
     limite: Annotated[int, Query(ge=1, le=100)] = 20,
     desplazamiento: Annotated[int, Query(ge=0)] = 0,
-    db: Annotated[Session, Depends(get_db)] = None,
 ) -> list[ClienteResumen]:
     try:
         filas = listar_clientes(db, numero_documento, limite, desplazamiento)
@@ -35,14 +37,12 @@ def listar(
 @router.get("/{id_contratante}", response_model=ClienteResumen)
 def obtener(
     id_contratante: Annotated[int, Path(ge=1)],
-    db: Annotated[Session, Depends(get_db)] = None,
+    db: Annotated[Session, Depends(get_db)],
 ) -> ClienteResumen:
     try:
         fila = obtener_cliente_por_id(db, id_contratante)
     except SQLAlchemyError as exc:
-        logger.error(
-            "Fallo al obtener cliente %s: %s", id_contratante, type(exc).__name__
-        )
+        logger.error("Fallo al obtener cliente %s: %s", id_contratante, type(exc).__name__)
         raise HTTPException(
             status_code=503, detail="No se pudo consultar la base de datos."
         ) from None
@@ -54,14 +54,12 @@ def obtener(
 @router.get("/{id_contratante}/direcciones", response_model=list[DireccionResumen])
 def obtener_direcciones(
     id_contratante: Annotated[int, Path(ge=1)],
-    db: Annotated[Session, Depends(get_db)] = None,
+    db: Annotated[Session, Depends(get_db)],
 ) -> list[DireccionResumen]:
     try:
         cliente = obtener_cliente_por_id(db, id_contratante)
         if cliente is None:
-            raise HTTPException(
-                status_code=404, detail="Cliente no encontrado."
-            )
+            raise HTTPException(status_code=404, detail="Cliente no encontrado.")
         filas = listar_direcciones(db, id_contratante)
     except HTTPException:
         raise

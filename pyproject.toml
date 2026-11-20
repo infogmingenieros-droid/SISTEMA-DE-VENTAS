@@ -1,0 +1,79 @@
+[project]
+name = "gm-ventas-backend"
+version = "0.1.0"
+description = "API del sistema de ventas y facturación de GM Ingenieros y Consultores S.A.C."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "cryptography>=46.0",
+    "fastapi>=0.141.1",
+    "pydantic>=2.13",
+    "pydantic-settings>=2.15",
+    "pymysql>=1.2.3",
+    "sqlalchemy>=2.0.54,<2.1",
+    "uvicorn[standard]>=0.54",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.18",
+    "pytest>=9.1",
+    "pytest-cov>=7.0",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------- Ruff
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["docs", "migrations"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "S",        # bandit (seguridad)
+    "SIM",      # simplificaciones
+    "RUF",      # reglas propias de ruff
+]
+# B008: FastAPI usa llamadas en valores por defecto (Depends/Query) por diseño.
+# RUF001-003: el código está en español y usa caracteres acentuados.
+ignore = ["B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]  # assert es la forma idiomática de pytest
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.13"
+plugins = ["pydantic.mypy"]
+strict = true
+warn_unreachable = true
+exclude = ["^docs/", "^migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integracion: requiere la base MySQL local (Docker 127.0.0.1:3308) con datos históricos",
+]
+
+[tool.coverage.run]
+source = ["app", "main"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

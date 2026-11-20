@@ -1,15 +1,16 @@
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import URL, create_engine
-from sqlalchemy.orm import Session, declarative_base, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Tiempos de espera base (siempre activos)
-connect_args: dict = {
+connect_args: dict[str, Any] = {
     "connect_timeout": 10,
     "read_timeout": 15,
     "write_timeout": 15,
@@ -38,16 +39,19 @@ DATABASE_URL = URL.create(
 engine = create_engine(
     DATABASE_URL,
     connect_args=connect_args,
-    pool_pre_ping=True,       
-    echo=False,              
-    hide_parameters=True,     
+    pool_pre_ping=True,
+    echo=False,
+    hide_parameters=True,
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False)
-Base = declarative_base()
 
 
-def get_db() -> Generator[Session, None, None]:
+class Base(DeclarativeBase):
+    """Base declarativa de los modelos ORM."""
+
+
+def get_db() -> Generator[Session]:
     """Entrega una sesion por solicitud y siempre la cierra."""
     with SessionLocal() as db:
         yield db

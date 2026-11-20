@@ -18,7 +18,7 @@ class ComprobanteResumen(BaseModel):
     total: Decimal | None
     moneda: str
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # limitación conocida de mypy con Pydantic
     @property
     def numero_comprobante(self) -> str:
         return f"{self.serie}-{self.correlativo.zfill(8)}"
@@ -27,6 +27,7 @@ class ComprobanteResumen(BaseModel):
 # ============================================================
 # TIPO DE COMPROBANTE
 # ============================================================
+
 
 class TipoComprobanteResumen(BaseModel):
     id_tipo_comprobante: int
@@ -37,6 +38,7 @@ class TipoComprobanteResumen(BaseModel):
 # ============================================================
 # CLIENTE DENTRO DEL COMPROBANTE
 # ============================================================
+
 
 class ClienteEnComprobante(BaseModel):
     id_contratante: int
@@ -49,6 +51,7 @@ class ClienteEnComprobante(BaseModel):
 # DIRECCIÓN HISTÓRICA UTILIZADA EN EL COMPROBANTE
 # ============================================================
 
+
 class DireccionEnComprobante(BaseModel):
     id_direccion: int
     direccion: str
@@ -57,6 +60,7 @@ class DireccionEnComprobante(BaseModel):
 # ============================================================
 # PROYECTO DEL COMPROBANTE
 # ============================================================
+
 
 class ProyectoEnComprobante(BaseModel):
     id_proyecto: int
@@ -67,6 +71,7 @@ class ProyectoEnComprobante(BaseModel):
 # ============================================================
 # LÍNEA / CONCEPTO DEL COMPROBANTE
 # ============================================================
+
 
 class ConceptoEnComprobante(BaseModel):
     id_comprobante_concepto: int
@@ -83,6 +88,7 @@ class ConceptoEnComprobante(BaseModel):
 # NOTA DE CRÉDITO
 # ============================================================
 
+
 class NotaCreditoEnComprobante(BaseModel):
     id_comprobante_nc: int
     id_comprobante_referencia: int
@@ -95,6 +101,7 @@ class NotaCreditoEnComprobante(BaseModel):
 # COMPROBANTE REFERENCIADO POR LA NC
 # ============================================================
 
+
 class ComprobanteReferencia(BaseModel):
     id_comprobante: int
     codigo_sunat: str
@@ -102,7 +109,7 @@ class ComprobanteReferencia(BaseModel):
     serie: str
     correlativo: str
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # limitación conocida de mypy con Pydantic
     @property
     def numero_comprobante(self) -> str:
         return f"{self.serie}-{self.correlativo.zfill(8)}"
@@ -111,6 +118,7 @@ class ComprobanteReferencia(BaseModel):
 # ============================================================
 # RESPUESTA COMPLETA DEL COMPROBANTE
 # ============================================================
+
 
 class ComprobanteDetalle(ComprobanteResumen):
     cliente: ClienteEnComprobante | None

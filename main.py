@@ -1,12 +1,12 @@
 import logging
 
-from fastapi import FastAPI, Depends
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.api.v1 import clientes, comprobante, detraccion
 from app.core.database import get_db
-from app.api.v1 import comprobante, clientes, detraccion
 
 logging.basicConfig(level=logging.INFO)
 
@@ -36,15 +36,12 @@ app.include_router(
 
 
 @app.get("/")
-def root():
-    return {
-        "sistema": "GM Ventas Backend",
-        "estado": "activo"
-    }
+def root() -> dict[str, str]:
+    return {"sistema": "GM Ventas Backend", "estado": "activo"}
 
 
 @app.get("/ping-db")
-def ping_db(db: Session = Depends(get_db)):
+def ping_db(db: Session = Depends(get_db)) -> dict[str, str]:
     try:
         db.execute(text("SELECT 1"))
         return {"db": "ok"}

@@ -1,12 +1,16 @@
-"""Mapeo parcial para consultar las tablas existentes. No usar para altas, 
-   es decir no usar para INSERT o registros nuevos."""
+"""Mapeo parcial para consultar las tablas existentes. No usar para altas,
+es decir no usar para INSERT o registros nuevos."""
+
 from datetime import date
 from decimal import Decimal
-from sqlalchemy import CHAR, Computed, Date, ForeignKey, Integer, Numeric,SmallInteger, String
+
+from sqlalchemy import CHAR, Computed, Date, ForeignKey, Integer, Numeric, SmallInteger, String
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.core.database import Base
 
 # TIPO DE COMPROBANTE
+
 
 class TipoComprobante(Base):
     __tablename__ = "tiposcomprobante"
@@ -27,7 +31,9 @@ class TipoComprobante(Base):
         String(100),
     )
 
+
 # COMPROBANTE
+
 
 class Comprobante(Base):
     __tablename__ = "comprobantespago"
@@ -40,16 +46,12 @@ class Comprobante(Base):
 
     id_tipo_comprobante: Mapped[int] = mapped_column(
         "IdTipoComprobante",
-        ForeignKey(
-            "tiposcomprobante.IdTipoComprobante"
-        ),
+        ForeignKey("tiposcomprobante.IdTipoComprobante"),
     )
 
     id_contratante: Mapped[int] = mapped_column(
         "IdContratante",
-        ForeignKey(
-            "contratantes.IdContratante"
-        ),
+        ForeignKey("contratantes.IdContratante"),
     )
 
     id_direccion: Mapped[int | None] = mapped_column(
@@ -60,9 +62,7 @@ class Comprobante(Base):
 
     id_proyecto: Mapped[int | None] = mapped_column(
         "IdProyecto",
-        ForeignKey(
-            "proyectos.IdProyecto"
-        ),
+        ForeignKey("proyectos.IdProyecto"),
         nullable=True,
     )
 
@@ -104,11 +104,7 @@ class Comprobante(Base):
         "Total",
         Numeric(18, 2),
         Computed(
-            "ROUND("
-            "ValorVenta + "
-            "ROUND(ValorVenta * TasaIGV / 100, 2), "
-            "2"
-            ")",
+            "ROUND(ValorVenta + ROUND(ValorVenta * TasaIGV / 100, 2), 2)",
             persisted=True,
         ),
     )
@@ -120,6 +116,7 @@ class Comprobante(Base):
 
 
 # PROYECTO
+
 
 class Proyecto(Base):
     __tablename__ = "proyectos"
@@ -141,7 +138,9 @@ class Proyecto(Base):
         nullable=True,
     )
 
+
 # CONCEPTOS DEL COMPROBANTE
+
 
 class ComprobanteConcepto(Base):
     __tablename__ = "comprobanteconceptos"
@@ -154,9 +153,7 @@ class ComprobanteConcepto(Base):
 
     id_comprobante: Mapped[int] = mapped_column(
         "IdComprobante",
-        ForeignKey(
-            "comprobantespago.IdComprobante"
-        ),
+        ForeignKey("comprobantespago.IdComprobante"),
     )
 
     orden_detalle: Mapped[int] = mapped_column(

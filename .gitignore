@@ -1,30 +1,47 @@
-# Variables de entorno 
+# Variables de entorno
 .env
 .env.*
 !.env.example
-!.env.ejemplo
-# Entorno virtual
+
+# Entornos virtuales
 venv/
 .venv/
 env/
 venv310/
-# Python compilado
+
+# Python compilado y cachés de herramientas
 __pycache__/
 *.py[cod]
 .pytest_cache/
-# Certificados SSL
+.mypy_cache/
+.ruff_cache/
+
+# Certificados y llaves
 certs/
 *.key
 *.pem
 *.crt
+
+# Respaldos y documentos con datos reales (nunca versionar)
+*.xlsx
+*.xls
+*.csv
+*.bak
+respaldos/
+docs/db/*datos*.sql
+
 # Logs
 *.log
-# Tests
-.pytest_cache/
+
+# Cobertura de pruebas
 .coverage
+coverage.xml
 htmlcov/
+
 # IDE
 .vscode/
-# OS
+.idea/
+
+# Sistema operativo
 .DS_Store
 Thumbs.db
