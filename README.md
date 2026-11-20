@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos y auditoría. Siguiente: saneamiento del esquema y maestros.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría y saneamiento del esquema. Siguiente: maestros.
 
 ## Stack
 
@@ -86,6 +86,16 @@ El CI ejecuta lint, formato, tipos y pruebas unitarias; luego la suite completa 
 Al Practicante se le asignan individualmente permisos de lectura de los módulos operativos que corresponda. La base de datos impide asignarle cualquier otro permiso.
 
 **Auditoría.** Cada inicio de sesión (exitoso o fallido), bloqueo, cierre de sesión y cambio administrativo queda en `aud_evento`. Cada evento registra quién lo hizo, qué cambió (antes y después), cuándo, desde qué IP y con qué `request_id`. El evento se guarda en la misma transacción que la operación, y los triggers de la base impiden modificarlo o borrarlo. Se consulta en `GET /api/v1/auditoria`.
+
+## Reglas del modelo de ventas protegidas en la base
+
+Además de la API, la base de datos impide estados inválidos aunque alguien escriba directamente en ella (detalle en `migrations/README.md`):
+
+- **Numeración:** cada serie (`fac_serie`) lleva su último correlativo. Un número no puede repetirse ni saltar al siguiente disponible, y la numeración de un comprobante registrado no se modifica.
+- **Notas de crédito:** una NC modifica una o varias facturas del mismo cliente y moneda, con el importe afectado en cada una. Ninguna factura recibe más crédito que su total, y una NC no reparte más que su propio total. Si modifica varias facturas, la API exige el sustento (regla SUNAT).
+- **Depósitos:** cada depósito registra su canal. En EFECTIVO se exige quién depositó. La cuenta de destino debe coincidir con el banco y la moneda, y el número de operación no se repite.
+- **Tasas:** el IGV y la detracción se aplican según la fecha de emisión (por ejemplo, 10 % hasta el 31/03/2018 y 12 % desde el 01/04/2018). Los periodos de vigencia no se superponen, y el comprobante guarda la tasa usada.
+- **Catálogo:** cada concepto facturado apunta a una línea de servicio y un tipo de entregable.
 
 ## Convenciones de la API
 
