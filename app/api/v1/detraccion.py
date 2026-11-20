@@ -1,118 +1,53 @@
-"""Endpoints de consulta de detracciones. Solo lectura."""
+"""Consulta de detracciones (SPOT). Solo lectura."""
 
-import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.crud.detraccion import (
-    listar_detracciones,
-    obtener_detraccion_por_comprobante,
-)
+from app.core.errores import NoEncontrado, respuestas_error
+from app.crud.detraccion import listar_detracciones, obtener_detraccion_por_comprobante
 from app.schemas.detraccion import DetraccionResumen
+
+EstadoDetraccion = Literal["REGISTRADA", "NO_UBICADA", "NO_APLICA", "PENDIENTE"]
 
 router = APIRouter(
     prefix="/detracciones",
     tags=["Detracciones"],
+    responses=respuestas_error(422, 503),
 )
 
-logger = logging.getLogger(__name__)
 
-
-# ============================================================
-# LISTAR DETRACCIONES
-# ============================================================
-
-
-@router.get(
-    "",
-    response_model=list[DetraccionResumen],
-)
+@router.get("", response_model=list[DetraccionResumen], summary="Listar detracciones")
 def obtener_detracciones(
     db: Annotated[Session, Depends(get_db)],
-    estado: str | None = Query(
-        default=None,
-        max_length=20,
-    ),
-    id_comprobante: Annotated[
-        int | None,
-        Query(ge=1),
-    ] = None,
-    limite: Annotated[
-        int,
-        Query(ge=1, le=100),
-    ] = 20,
-    desplazamiento: Annotated[
-        int,
-        Query(ge=0),
-    ] = 0,
+    estado: EstadoDetraccion | None = None,
+    id_comprobante: Annotated[int | None, Query(ge=1)] = None,
+    limite: Annotated[int, Query(ge=1, le=100)] = 20,
+    desplazamiento: Annotated[int, Query(ge=0)] = 0,
 ) -> list[DetraccionResumen]:
-
-    try:
-        filas = listar_detracciones(
-            db=db,
-            estado=estado,
-            id_comprobante=id_comprobante,
-            limite=limite,
-            desplazamiento=desplazamiento,
-        )
-
-    except SQLAlchemyError as exc:
-        logger.error(
-            "Fallo al listar detracciones: %s",
-            type(exc).__name__,
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="No se pudo consultar la base de datos.",
-        ) from None
-
+    filas = listar_detracciones(
+        db=db,
+        estado=estado,
+        id_comprobante=id_comprobante,
+        limite=limite,
+        desplazamiento=desplazamiento,
+    )
     return [DetraccionResumen.model_validate(fila) for fila in filas]
-
-
-# ============================================================
-# OBTENER DETRACCIÓN DE UNA FACTURA
-# ============================================================
 
 
 @router.get(
     "/{id_comprobante}",
     response_model=DetraccionResumen,
+    summary="Obtener la detracción de una factura",
+    responses=respuestas_error(404),
 )
 def obtener_detraccion(
-    id_comprobante: Annotated[
-        int,
-        Path(ge=1),
-    ],
+    id_comprobante: Annotated[int, Path(ge=1)],
     db: Annotated[Session, Depends(get_db)],
 ) -> DetraccionResumen:
-
-    try:
-        fila = obtener_detraccion_por_comprobante(
-            db,
-            id_comprobante,
-        )
-
-    except SQLAlchemyError as exc:
-        logger.error(
-            "Fallo al obtener detracción del comprobante %s: %s",
-            id_comprobante,
-            type(exc).__name__,
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="No se pudo consultar la base de datos.",
-        ) from None
-
+    fila = obtener_detraccion_por_comprobante(db, id_comprobante)
     if fila is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No existe una detracción para la factura indicada.",
-        )
-
+        raise NoEncontrado("No existe una detracción para la factura indicada.")
     return DetraccionResumen.model_validate(fila)
