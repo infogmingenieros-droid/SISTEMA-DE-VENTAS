@@ -13,11 +13,14 @@ from app.crud.comprobante import (
     obtener_comprobante_por_id,
 )
 from app.schemas.comprobante import ComprobanteDetalle, ComprobanteResumen, TipoComprobanteResumen
+from app.seguridad.dependencias import requiere
+from app.seguridad.permisos import Permiso
 
 router = APIRouter(
     prefix="/comprobante",
     tags=["Comprobante"],
-    responses=respuestas_error(422, 503),
+    responses=respuestas_error(401, 403, 422, 503),
+    dependencies=[Depends(requiere(Permiso.COMPROBANTES_LEER))],
 )
 
 

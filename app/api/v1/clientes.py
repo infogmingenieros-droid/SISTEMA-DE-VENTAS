@@ -9,11 +9,14 @@ from app.core.database import get_db
 from app.core.errores import NoEncontrado, respuestas_error
 from app.crud.cliente import listar_clientes, listar_direcciones, obtener_cliente_por_id
 from app.schemas.cliente import ClienteResumen, DireccionResumen
+from app.seguridad.dependencias import requiere
+from app.seguridad.permisos import Permiso
 
 router = APIRouter(
     prefix="/clientes",
     tags=["Clientes"],
-    responses=respuestas_error(422, 503),
+    responses=respuestas_error(401, 403, 422, 503),
+    dependencies=[Depends(requiere(Permiso.CLIENTES_LEER))],
 )
 
 

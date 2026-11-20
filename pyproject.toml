@@ -1,14 +1,16 @@
 [project]
 name = "gm-ventas-backend"
-version = "0.1.0"
+version = "0.3.0"
 description = "API del sistema de ventas y facturación de GM Ingenieros y Consultores S.A.C."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "argon2-cffi>=25.1.0",
     "cryptography>=46.0",
     "fastapi>=0.141.1",
     "pydantic>=2.13",
     "pydantic-settings>=2.15",
+    "pyjwt>=2.15.1",
     "pymysql>=1.2.3",
     "sqlalchemy>=2.0.54,<2.1",
     "uvicorn[standard]>=0.54",

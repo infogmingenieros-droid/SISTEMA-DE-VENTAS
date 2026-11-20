@@ -4,12 +4,16 @@ Insertan registros mínimos y válidos respetando las mismas restricciones (FK, 
 triggers) de la base real. Todo se revierte al final de cada prueba.
 """
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from itertools import count
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+from app.services import usuarios
+from app.services.auditoria import Actor
 
 _secuencia = count(1)
 
@@ -164,3 +168,40 @@ def crear_detraccion(
         p=porcentaje if estado in ("REGISTRADA", "PENDIENTE", "NO_UBICADA") else None,
         e=estado,
     )
+
+
+# ----------------------------------------------------------------------------- identidad
+
+CLAVE_PRUEBAS = "Clave-Prueba-Segura-2026"  # solo existe en la base de pruebas
+_ACTOR_PRUEBAS = Actor(id_usuario=None, usuario="pruebas")
+
+
+def crear_usuario(
+    db: Session,
+    *,
+    roles: Sequence[str] = ("VENTAS",),
+    permisos: Sequence[str] = (),
+    debe_cambiar_clave: bool = False,
+    activo: bool = True,
+    clave: str = CLAVE_PRUEBAS,
+) -> tuple[int, str]:
+    """Crea un usuario del sistema de ventas. Devuelve (id, nombre de usuario)."""
+    n = _siguiente()
+    nombre = f"usuario{n}"
+    creado = usuarios.crear(
+        db,
+        _ACTOR_PRUEBAS,
+        usuarios.DatosNuevoUsuario(
+            usuario=nombre,
+            correo=f"{nombre}@pruebas.local",
+            nombre_completo=f"Usuario de Prueba {n}",
+            clave_temporal=clave,
+            roles=list(roles),
+            permisos=list(permisos),
+        ),
+        debe_cambiar_clave=debe_cambiar_clave,
+    )
+    if not activo:
+        creado.activo = False
+        db.commit()
+    return creado.id_usuario, nombre

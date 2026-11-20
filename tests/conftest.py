@@ -12,6 +12,8 @@ import pytest
 os.environ["ENTORNO"] = "pruebas"
 os.environ["DB_NAME"] = "gmingenieros_test"
 os.environ.setdefault("LOG_NIVEL", "WARNING")
+# Clave de firma exclusiva de pruebas (no es un secreto real).
+os.environ.setdefault("JWT_SECRETO", "clave-de-firma-solo-para-pruebas-0123456789")
 
 _DIR_INTEGRACION = Path(__file__).parent / "integracion"
 

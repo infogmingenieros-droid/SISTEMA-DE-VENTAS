@@ -9,13 +9,16 @@ from app.core.database import get_db
 from app.core.errores import NoEncontrado, respuestas_error
 from app.crud.detraccion import listar_detracciones, obtener_detraccion_por_comprobante
 from app.schemas.detraccion import DetraccionResumen
+from app.seguridad.dependencias import requiere
+from app.seguridad.permisos import Permiso
 
 EstadoDetraccion = Literal["REGISTRADA", "NO_UBICADA", "NO_APLICA", "PENDIENTE"]
 
 router = APIRouter(
     prefix="/detracciones",
     tags=["Detracciones"],
-    responses=respuestas_error(422, 503),
+    responses=respuestas_error(401, 403, 422, 503),
+    dependencies=[Depends(requiere(Permiso.DETRACCIONES_LEER))],
 )
 
 

@@ -10,7 +10,8 @@ TEST_DB_ADMIN_USER (por defecto `root`) y MYSQL_ROOT_PASSWORD (entorno o .env).
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import pytest
 from dotenv import dotenv_values
@@ -21,7 +22,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from main import app
+from tests.integracion import fabricas as f
 from tests.soporte.esquema import recrear_base_pruebas
+
+# HTTPS para que la cookie `Secure` del token de refresco circule igual que en producción.
+URL_BASE = "https://testserver"
 
 
 def _credencial_admin() -> tuple[str, str]:
@@ -76,7 +81,64 @@ def cliente_http(db: Session) -> Iterator[TestClient]:
     """Cliente HTTP cuya API usa la sesión transaccional de la prueba."""
     app.dependency_overrides[get_db] = lambda: db
     try:
-        with TestClient(app) as cliente:
+        with TestClient(app, base_url=URL_BASE) as cliente:
             yield cliente
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+@dataclass(frozen=True)
+class SesionPrueba:
+    id_usuario: int
+    usuario: str
+    token: str
+    refresco: str
+
+    @property
+    def cabeceras(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+
+CrearSesion = Callable[..., SesionPrueba]
+
+
+def iniciar_sesion(cliente: TestClient, usuario: str, clave: str = f.CLAVE_PRUEBAS) -> dict:  # type: ignore[type-arg]
+    respuesta = cliente.post("/api/v1/auth/login", json={"usuario": usuario, "clave": clave})
+    assert respuesta.status_code == 200, respuesta.text
+    return {**respuesta.json(), "refresco": respuesta.cookies.get("gm_refresco")}
+
+
+@pytest.fixture
+def sesion_de(db: Session, cliente_http: TestClient) -> CrearSesion:
+    """Crea un usuario con los roles/permisos indicados e inicia su sesión."""
+
+    def crear(
+        *roles: str, permisos: tuple[str, ...] = (), debe_cambiar_clave: bool = False
+    ) -> SesionPrueba:
+        id_usuario, usuario = f.crear_usuario(
+            db,
+            roles=roles or ("VENTAS",),
+            permisos=permisos,
+            debe_cambiar_clave=debe_cambiar_clave,
+        )
+        datos = iniciar_sesion(cliente_http, usuario)
+        return SesionPrueba(
+            id_usuario=id_usuario,
+            usuario=usuario,
+            token=datos["access_token"],
+            refresco=datos["refresco"],
+        )
+
+    return crear
+
+
+@pytest.fixture
+def admin(sesion_de: CrearSesion) -> SesionPrueba:
+    return sesion_de("ADMINISTRADOR")
+
+
+@pytest.fixture
+def cliente_lector(cliente_http: TestClient, sesion_de: CrearSesion) -> TestClient:
+    """Cliente HTTP autenticado como Gerencia (lectura de todos los módulos de negocio)."""
+    cliente_http.headers.update(sesion_de("GERENCIA").cabeceras)
+    return cliente_http
