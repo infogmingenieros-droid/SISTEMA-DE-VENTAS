@@ -1,7 +1,10 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from main import app
 
+# Dependen de registros históricos concretos de la base local (Docker 127.0.0.1:3308).
+pytestmark = pytest.mark.integracion
 
 client = TestClient(app)
 
@@ -33,11 +36,13 @@ def test_obtener_comprobante_completo():
 
     assert isinstance(data["conceptos"], list)
 
+
 def test_comprobante_no_existe():
     response = client.get("/api/v1/comprobante/999999999")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Comprobante no encontrado."
+
 
 def test_nota_credito_con_factura_referenciada():
     response = client.get("/api/v1/comprobante/457")
