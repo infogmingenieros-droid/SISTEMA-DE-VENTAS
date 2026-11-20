@@ -81,10 +81,27 @@ class ErrorAplicacion(Exception):
     estado: int = 400
     codigo: str = "SOLICITUD_INVALIDA"
     titulo: str = "Solicitud inválida"
+    cabeceras: dict[str, str] | None = None
 
-    def __init__(self, detalle: str) -> None:
+    def __init__(self, detalle: str, *, codigo: str | None = None) -> None:
         super().__init__(detalle)
         self.detalle = detalle
+        if codigo is not None:
+            # Código específico y estable para el frontend (p. ej. USUARIO_BLOQUEADO).
+            self.codigo = codigo
+
+
+class NoAutenticado(ErrorAplicacion):
+    estado = 401
+    codigo = "NO_AUTENTICADO"
+    titulo = "Autenticación requerida"
+    cabeceras = {"WWW-Authenticate": "Bearer"}  # noqa: RUF012 - constante de clase
+
+
+class Prohibido(ErrorAplicacion):
+    estado = 403
+    codigo = "PROHIBIDO"
+    titulo = "Acceso denegado"
 
 
 class NoEncontrado(ErrorAplicacion):
@@ -158,7 +175,12 @@ def respuesta_problema(
 async def _manejar_error_aplicacion(request: Request, exc: Exception) -> JSONResponse:
     exc = cast(ErrorAplicacion, exc)
     return respuesta_problema(
-        request, estado=exc.estado, codigo=exc.codigo, titulo=exc.titulo, detalle=exc.detalle
+        request,
+        estado=exc.estado,
+        codigo=exc.codigo,
+        titulo=exc.titulo,
+        detalle=exc.detalle,
+        cabeceras=exc.cabeceras,
     )
 
 

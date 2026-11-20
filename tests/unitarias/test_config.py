@@ -80,3 +80,28 @@ def test_ruta_relativa_del_certificado_se_resuelve_desde_el_proyecto() -> None:
     assert ruta is not None
     assert ruta.is_absolute()
     assert ruta.parts[-2:] == ("certs", "ca.pem")
+
+
+def test_clave_de_firma_corta_es_rechazada() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRETO debe tener al menos 32"):
+        _config(JWT_SECRETO="corta")
+
+
+def test_samesite_none_exige_cookie_segura() -> None:
+    with pytest.raises(ValidationError, match="COOKIE_SAMESITE=none"):
+        _config(COOKIE_SAMESITE="none", COOKIE_SEGURA=False)
+
+
+def test_produccion_exige_cookie_segura(tmp_path: Path) -> None:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("certificado")
+
+    with pytest.raises(ValidationError, match="COOKIE_SEGURA debe ser true"):
+        _config(ENTORNO=Entorno.PRODUCCION, DB_SSL_CA=str(ca), COOKIE_SEGURA=False)
+
+
+def test_la_clave_de_firma_no_aparece_al_imprimir_la_configuracion() -> None:
+    config = _config(JWT_SECRETO="s" * 40)
+
+    assert "s" * 40 not in repr(config)
+    assert "s" * 40 not in str(config.model_dump())
