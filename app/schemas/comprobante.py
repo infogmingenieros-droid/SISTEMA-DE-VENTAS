@@ -5,12 +5,17 @@ from typing import Literal
 from pydantic import BaseModel, computed_field
 
 
+def numero_comprobante(serie: str, correlativo: int) -> str:
+    """Número del comprobante con el correlativo a 8 dígitos (p. ej. E001-00000324)."""
+    return f"{serie}-{correlativo:08d}"
+
+
 class ComprobanteResumen(BaseModel):
     id_comprobante: int
     codigo_sunat: Literal["01", "07"]
     tipo_comprobante: Literal["FACTURA", "NC"]
     serie: str
-    correlativo: str
+    correlativo: int
     fecha_emision: date
     valor_venta: Decimal
     tasa_igv: Decimal
@@ -21,7 +26,7 @@ class ComprobanteResumen(BaseModel):
     @computed_field  # type: ignore[prop-decorator]  # limitación conocida de mypy con Pydantic
     @property
     def numero_comprobante(self) -> str:
-        return f"{self.serie}-{self.correlativo.zfill(8)}"
+        return numero_comprobante(self.serie, self.correlativo)
 
 
 # ============================================================
@@ -77,6 +82,7 @@ class ConceptoEnComprobante(BaseModel):
     id_comprobante_concepto: int
     orden_detalle: int
     clasificacion_servicio: str | None
+    id_tipo_entregable: int | None
     descripcion: str
     cantidad: Decimal | None
     unidad_medida: str | None
@@ -89,30 +95,27 @@ class ConceptoEnComprobante(BaseModel):
 # ============================================================
 
 
-class NotaCreditoEnComprobante(BaseModel):
-    id_comprobante_nc: int
-    id_comprobante_referencia: int
-    tipo_afectacion: str
-    afecta_saldo: bool
-    motivo: str | None
+class ComprobanteVinculado(BaseModel):
+    """Factura que modifica una NC, o NC que modifica una factura."""
 
-
-# ============================================================
-# COMPROBANTE REFERENCIADO POR LA NC
-# ============================================================
-
-
-class ComprobanteReferencia(BaseModel):
     id_comprobante: int
-    codigo_sunat: str
-    tipo_comprobante: str
     serie: str
-    correlativo: str
+    correlativo: int
+    fecha_emision: date
+    monto_afectado: Decimal
 
     @computed_field  # type: ignore[prop-decorator]  # limitación conocida de mypy con Pydantic
     @property
     def numero_comprobante(self) -> str:
-        return f"{self.serie}-{self.correlativo.zfill(8)}"
+        return numero_comprobante(self.serie, self.correlativo)
+
+
+class NotaCreditoEnComprobante(BaseModel):
+    tipo_afectacion: str
+    afecta_saldo: bool
+    motivo: str | None
+    sustento_multiple: str | None
+    facturas: list[ComprobanteVinculado]
 
 
 # ============================================================
@@ -126,5 +129,5 @@ class ComprobanteDetalle(ComprobanteResumen):
     proyecto: ProyectoEnComprobante | None
     conceptos: list[ConceptoEnComprobante]
 
-    nota_credito: NotaCreditoEnComprobante | None
-    comprobante_referencia: ComprobanteReferencia | None
+    nota_credito: NotaCreditoEnComprobante | None = None
+    notas_credito: list[ComprobanteVinculado] = []
