@@ -43,3 +43,23 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | Versión | Contenido |
 |---|---|
 | 001 | Identidad y acceso (`iam_*`: usuarios, roles, permisos, sesiones), auditoría inmutable (`aud_evento`) y matriz de permisos aprobada. No modifica la tabla heredada `usuarios`. |
+| 002 | Retiro de los procedimientos y vistas heredados del flujo de ventas anterior (sin uso, confirmado por Gerencia) y de la tabla vacía `pagoscuotas`. |
+| 003 | Catálogo de servicios en dos niveles (`cat_linea_servicio`, `cat_tipo_entregable`), entregable por concepto y tipo de operación SUNAT (catálogo 51). |
+| 004 | Notas de crédito que modifican una o varias facturas (`notacredito_referencia`) con importe afectado y sustento; validaciones de cliente, moneda, fecha y totales. |
+| 005 | Cuentas de la empresa (`tes_cuenta_empresa`) y trazabilidad de depósitos: canal, quién depositó (obligatorio en efectivo), cuenta destino, voucher y número de operación único. |
+| 006 | Tasas de IGV y detracción por vigencia (`par_tasa`, sin superposición) y parámetros del negocio (`par_parametro`: umbral de detracción y tolerancias). |
+| 007 | Series (`fac_serie`) y correlativos numéricos: sin duplicados, sin saltos y sin renumeración. |
+
+## Prefijos de las tablas propias del sistema de ventas
+
+| Prefijo | Ámbito |
+|---|---|
+| `iam_` | Identidad y acceso |
+| `aud_` | Auditoría |
+| `cat_` | Catálogos |
+| `par_` | Parámetros y tasas |
+| `fac_` | Facturación (series) |
+| `tes_` | Tesorería (cuentas de la empresa) |
+| `sis_` | Control interno (migraciones) |
+
+Las tablas heredadas de ventas (`comprobantespago`, `notascredito`, `depositosbanco`, `pagosfactura`, `detracciones`, etc.) conservan su nombre. Las de otros módulos no se modifican.
