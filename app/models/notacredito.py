@@ -1,5 +1,6 @@
 """Recuerda que si puedes imaginarlo, puedes programarlo. Solo lectura."""
-from sqlalchemy import Boolean, ForeignKey, Integer, String
+
+from sqlalchemy import Boolean, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base

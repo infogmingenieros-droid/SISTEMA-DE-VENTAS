@@ -1,16 +1,26 @@
 import logging
 from typing import Annotated, Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
 from app.core.database import get_db
-from app.crud.comprobante import listar_comprobantes, listar_tipos_comprobante, obtener_comprobante_por_id
+from app.crud.comprobante import (
+    listar_comprobantes,
+    listar_tipos_comprobante,
+    obtener_comprobante_por_id,
+)
 from app.schemas.comprobante import ComprobanteDetalle, ComprobanteResumen, TipoComprobanteResumen
 
-router = APIRouter(prefix="/comprobante", tags=["Comprobante"],)
+router = APIRouter(
+    prefix="/comprobante",
+    tags=["Comprobante"],
+)
 logger = logging.getLogger(__name__)
 
 # 1. LISTAR COMPROBANTES
+
 
 @router.get(
     "",
@@ -41,12 +51,11 @@ def obtener_comprobantes(
             detail="No se pudo consultar la base de datos.",
         ) from None
 
-    return [
-        ComprobanteResumen.model_validate(fila)
-        for fila in filas
-    ]
+    return [ComprobanteResumen.model_validate(fila) for fila in filas]
+
 
 # 2. LISTAR TIPOS DE COMPROBANTE
+
 
 @router.get(
     "/tipos",
@@ -69,12 +78,11 @@ def obtener_tipos_comprobante(
             detail="No se pudo consultar la base de datos.",
         ) from None
 
-    return [
-        TipoComprobanteResumen.model_validate(fila)
-        for fila in filas
-    ]
+    return [TipoComprobanteResumen.model_validate(fila) for fila in filas]
+
 
 # 3. OBTENER UN COMPROBANTE POR ID
+
 
 @router.get(
     "/{id_comprobante}",

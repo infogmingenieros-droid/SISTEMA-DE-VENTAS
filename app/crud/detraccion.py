@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from app.models.comprobante import Comprobante, TipoComprobante
 from app.models.detraccion import Detraccion
 
-
 # ============================================================
 # LISTAR DETRACCIONES
 # ============================================================
+
 
 def listar_detracciones(
     db: Session,
@@ -39,55 +39,35 @@ def listar_detracciones(
         )
         .join(
             Comprobante,
-            Comprobante.id_comprobante
-            == Detraccion.id_comprobante,
+            Comprobante.id_comprobante == Detraccion.id_comprobante,
         )
         .join(
             TipoComprobante,
-            TipoComprobante.id_tipo_comprobante
-            == Comprobante.id_tipo_comprobante,
+            TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante,
         )
         # Una detracción solamente corresponde a una factura.
-        .where(
-            TipoComprobante.codigo_sunat == "01"
-        )
+        .where(TipoComprobante.codigo_sunat == "01")
     )
 
     if estado is not None:
-        consulta = consulta.where(
-            Detraccion.estado == estado
-        )
+        consulta = consulta.where(Detraccion.estado == estado)
 
     if id_comprobante is not None:
-        consulta = consulta.where(
-            Detraccion.id_comprobante
-            == id_comprobante
-        )
+        consulta = consulta.where(Detraccion.id_comprobante == id_comprobante)
 
     consulta = (
-        consulta
-        .order_by(
-            Detraccion.id_detraccion.desc()
-        )
-        .limit(limite)
-        .offset(desplazamiento)
+        consulta.order_by(Detraccion.id_detraccion.desc()).limit(limite).offset(desplazamiento)
     )
 
-    filas = (
-        db.execute(consulta)
-        .mappings()
-        .all()
-    )
+    filas = db.execute(consulta).mappings().all()
 
-    return [
-        dict(fila)
-        for fila in filas
-    ]
+    return [dict(fila) for fila in filas]
 
 
 # ============================================================
 # OBTENER DETRACCIÓN DE UN COMPROBANTE
 # ============================================================
+
 
 def obtener_detraccion_por_comprobante(
     db: Session,
@@ -108,25 +88,18 @@ def obtener_detraccion_por_comprobante(
         )
         .join(
             Comprobante,
-            Comprobante.id_comprobante
-            == Detraccion.id_comprobante,
+            Comprobante.id_comprobante == Detraccion.id_comprobante,
         )
         .join(
             TipoComprobante,
-            TipoComprobante.id_tipo_comprobante
-            == Comprobante.id_tipo_comprobante,
+            TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante,
         )
         .where(
-            Detraccion.id_comprobante
-            == id_comprobante,
+            Detraccion.id_comprobante == id_comprobante,
             TipoComprobante.codigo_sunat == "01",
         )
     )
 
-    fila = (
-        db.execute(consulta)
-        .mappings()
-        .first()
-    )
+    fila = db.execute(consulta).mappings().first()
 
     return dict(fila) if fila else None

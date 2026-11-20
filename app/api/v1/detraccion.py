@@ -14,7 +14,6 @@ from app.crud.detraccion import (
 )
 from app.schemas.detraccion import DetraccionResumen
 
-
 router = APIRouter(
     prefix="/detracciones",
     tags=["Detracciones"],
@@ -26,6 +25,7 @@ logger = logging.getLogger(__name__)
 # ============================================================
 # LISTAR DETRACCIONES
 # ============================================================
+
 
 @router.get(
     "",
@@ -71,15 +71,13 @@ def obtener_detracciones(
             detail="No se pudo consultar la base de datos.",
         ) from None
 
-    return [
-        DetraccionResumen.model_validate(fila)
-        for fila in filas
-    ]
+    return [DetraccionResumen.model_validate(fila) for fila in filas]
 
 
 # ============================================================
 # OBTENER DETRACCIÓN DE UNA FACTURA
 # ============================================================
+
 
 @router.get(
     "/{id_comprobante}",
