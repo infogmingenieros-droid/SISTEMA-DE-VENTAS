@@ -1,0 +1,25 @@
+# Base de datos MySQL local para DESARROLLO y PRUEBAS.
+# Nunca apuntar este proyecto a la instancia de producción.
+#
+# Variables (definidas en .env, ver .env.example):
+#   MYSQL_ROOT_PASSWORD  contraseña de root del contenedor local (obligatoria)
+#   MYSQL_INIT_SQL       script que se ejecuta SOLO al crear el volumen por primera vez
+#                        (por defecto, el esquema sin datos de docs/db/esquema.sql)
+services:
+  mysql-dev:
+    image: mysql:8.4
+    container_name: gm-ventas-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD en .env}
+      MYSQL_DATABASE: gmingenieros
+      TZ: America/Lima
+    ports:
+      # Solo accesible desde este equipo, no desde la red local.
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - mysql_gm_data:/var/lib/mysql
+      - "${MYSQL_INIT_SQL:-./docs/db/esquema.sql}:/docker-entrypoint-initdb.d/01_init.sql:ro"
+
+volumes:
+  mysql_gm_data:
