@@ -20,7 +20,9 @@ dev = [
     "mypy>=1.18",
     "pytest>=9.1",
     "pytest-cov>=7.0",
+    "python-dotenv>=1.2.4",
     "ruff>=0.14",
+    "types-pymysql>=1.2.4.20261116",
 ]
 
 [tool.uv]

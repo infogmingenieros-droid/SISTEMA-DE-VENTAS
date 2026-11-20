@@ -1,0 +1,55 @@
+"""Fábrica de la aplicación FastAPI."""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import salud
+from app.api.v1 import clientes, comprobante, detraccion
+from app.core.config import VERSION, Settings, settings
+from app.core.errores import registrar_manejadores
+from app.core.middleware import CABECERA_REQUEST_ID, MiddlewareTrazabilidad
+from app.core.registro import configurar_registro
+
+DESCRIPCION = """
+API del sistema de ventas y facturación de **GM Ingenieros y Consultores S.A.C.**
+
+**Errores:** todas las respuestas de error usan el formato estándar
+[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`) e incluyen
+un `request_id` que también se devuelve en la cabecera `X-Request-ID`.
+"""
+
+
+def crear_app(config: Settings = settings) -> FastAPI:
+    configurar_registro(config)
+
+    app = FastAPI(
+        title="GM Ventas Backend",
+        version=VERSION,
+        description=DESCRIPCION,
+        docs_url="/docs" if config.DOCS_HABILITADA else None,
+        redoc_url="/redoc" if config.DOCS_HABILITADA else None,
+        openapi_url="/openapi.json" if config.DOCS_HABILITADA else None,
+    )
+
+    # Orden: el último middleware agregado es el más externo.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.CORS_ORIGENES,
+        allow_credentials=False,
+        allow_methods=["GET"],
+        allow_headers=["Authorization", "Content-Type", CABECERA_REQUEST_ID],
+        expose_headers=[CABECERA_REQUEST_ID],
+    )
+    app.add_middleware(MiddlewareTrazabilidad)
+
+    registrar_manejadores(app)
+
+    @app.get("/", include_in_schema=False)
+    def raiz() -> dict[str, str]:
+        return {"sistema": "GM Ventas Backend", "estado": "activo"}
+
+    app.include_router(salud.router)
+    app.include_router(comprobante.router, prefix="/api/v1")
+    app.include_router(clientes.router, prefix="/api/v1")
+    app.include_router(detraccion.router, prefix="/api/v1")
+    return app

@@ -15,15 +15,14 @@ concurrency:
 
 jobs:
   calidad:
-    name: Lint, tipos y pruebas
+    name: Lint, tipos y pruebas unitarias
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Valores ficticios: las pruebas unitarias no abren conexión a la base.
-    # Nunca configurar aquí credenciales reales.
     env:
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
-      DB_NAME: ci
+      DB_NAME: ci_test
       DB_USER: ci
       DB_PASSWORD: ci
     steps:
@@ -47,4 +46,41 @@ jobs:
         run: uv run mypy .
 
       - name: Pruebas unitarias
-        run: uv run pytest -m "not integracion" --cov --cov-report=term
+        run: uv run pytest -m "not integracion"
+
+  integracion:
+    name: Pruebas de integración (MySQL 8.4) y cobertura
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: calidad
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Contenedor efímero del CI: no es una credencial real.
+          MYSQL_ROOT_PASSWORD: ci_root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_NAME: gmingenieros_test
+      DB_USER: root
+      DB_PASSWORD: ci_root
+      MYSQL_ROOT_PASSWORD: ci_root
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Instalar dependencias (según uv.lock)
+        run: uv sync --locked
+
+      - name: Suite completa con cobertura mínima de 90 %
+        run: uv run pytest --cov --cov-report=term --cov-fail-under=90

@@ -1,75 +1,61 @@
-import logging
+"""Consulta de clientes (contratantes) y sus direcciones."""
+
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.crud.cliente import (
-    listar_clientes,
-    listar_direcciones,
-    obtener_cliente_por_id,
-)
+from app.core.errores import NoEncontrado, respuestas_error
+from app.crud.cliente import listar_clientes, listar_direcciones, obtener_cliente_por_id
 from app.schemas.cliente import ClienteResumen, DireccionResumen
 
-logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/clientes", tags=["Clientes"])
+router = APIRouter(
+    prefix="/clientes",
+    tags=["Clientes"],
+    responses=respuestas_error(422, 503),
+)
 
 
-@router.get("", response_model=list[ClienteResumen])
+@router.get("", response_model=list[ClienteResumen], summary="Listar clientes")
 def listar(
     db: Annotated[Session, Depends(get_db)],
-    numero_documento: Annotated[str | None, Query()] = None,
+    numero_documento: Annotated[str | None, Query(max_length=20)] = None,
     limite: Annotated[int, Query(ge=1, le=100)] = 20,
     desplazamiento: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ClienteResumen]:
-    try:
-        filas = listar_clientes(db, numero_documento, limite, desplazamiento)
-    except SQLAlchemyError as exc:
-        logger.error("Fallo al listar clientes: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=503, detail="No se pudo consultar la base de datos."
-        ) from None
+    filas = listar_clientes(db, numero_documento, limite, desplazamiento)
     return [ClienteResumen.model_validate(fila) for fila in filas]
 
 
-@router.get("/{id_contratante}", response_model=ClienteResumen)
+@router.get(
+    "/{id_contratante}",
+    response_model=ClienteResumen,
+    summary="Obtener un cliente",
+    responses=respuestas_error(404),
+)
 def obtener(
     id_contratante: Annotated[int, Path(ge=1)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ClienteResumen:
-    try:
-        fila = obtener_cliente_por_id(db, id_contratante)
-    except SQLAlchemyError as exc:
-        logger.error("Fallo al obtener cliente %s: %s", id_contratante, type(exc).__name__)
-        raise HTTPException(
-            status_code=503, detail="No se pudo consultar la base de datos."
-        ) from None
+    fila = obtener_cliente_por_id(db, id_contratante)
     if fila is None:
-        raise HTTPException(status_code=404, detail="Cliente no encontrado.")
+        raise NoEncontrado("Cliente no encontrado.")
     return ClienteResumen.model_validate(fila)
 
 
-@router.get("/{id_contratante}/direcciones", response_model=list[DireccionResumen])
+@router.get(
+    "/{id_contratante}/direcciones",
+    response_model=list[DireccionResumen],
+    summary="Listar las direcciones de un cliente",
+    responses=respuestas_error(404),
+)
 def obtener_direcciones(
     id_contratante: Annotated[int, Path(ge=1)],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[DireccionResumen]:
-    try:
-        cliente = obtener_cliente_por_id(db, id_contratante)
-        if cliente is None:
-            raise HTTPException(status_code=404, detail="Cliente no encontrado.")
-        filas = listar_direcciones(db, id_contratante)
-    except HTTPException:
-        raise
-    except SQLAlchemyError as exc:
-        logger.error(
-            "Fallo al obtener direcciones de cliente %s: %s",
-            id_contratante,
-            type(exc).__name__,
-        )
-        raise HTTPException(
-            status_code=503, detail="No se pudo consultar la base de datos."
-        ) from None
-    return [DireccionResumen.model_validate(fila) for fila in filas]
+    if obtener_cliente_por_id(db, id_contratante) is None:
+        raise NoEncontrado("Cliente no encontrado.")
+    return [
+        DireccionResumen.model_validate(fila) for fila in listar_direcciones(db, id_contratante)
+    ]
