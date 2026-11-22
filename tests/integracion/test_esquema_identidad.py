@@ -105,7 +105,7 @@ def test_migraciones_registradas_con_su_checksum(db: Session) -> None:
         t
         for t in Base.metadata.tables
         if t.startswith(("iam_", "aud_", "cat_", "par_", "fac_", "tes_"))
-        or t == "notacredito_referencia"
+        or t in {"notacredito_referencia", "proyecto_ubicacion", "comprobante_cuota"}
     ],
 )
 def test_modelos_orm_de_tablas_propias_coinciden_con_la_base(db: Session, tabla: str) -> None:

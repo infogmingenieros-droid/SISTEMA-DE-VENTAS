@@ -120,17 +120,21 @@ def crear_comprobante(
     fecha: date = date(2026, 1, 15),
     valor_venta: Decimal = Decimal("1000.00"),
     moneda: str = "PEN",
+    tipo_cambio: Decimal | None = None,
 ) -> int:
+    """Inserta un comprobante ya emitido (como el histórico), sin pasar por la API."""
     return _insertar(
         db,
         """
         INSERT INTO comprobantespago
             (IdEmpresaEmisora, IdContratante, IdDireccion, IdProyecto, IdTipoComprobante,
-             Serie, Correlativo, FechaEmision, ValorVenta, Moneda, HipervinculoComprobante)
+             Serie, Correlativo, FechaEmision, ValorVenta, Moneda, TipoCambio,
+             HipervinculoComprobante)
         VALUES
             (1, :cliente, :direccion, :proyecto,
              (SELECT IdTipoComprobante FROM tiposcomprobante WHERE CodigoSunat = :tipo),
-             :serie, :correlativo, :fecha, :valor, :moneda, 'https://ejemplo.invalid/cpe.pdf')
+             :serie, :correlativo, :fecha, :valor, :moneda, :tc,
+             'https://ejemplo.invalid/cpe.pdf')
         """,
         cliente=id_cliente,
         direccion=id_direccion,
@@ -141,6 +145,7 @@ def crear_comprobante(
         fecha=fecha,
         valor=valor_venta,
         moneda=moneda,
+        tc=tipo_cambio if tipo_cambio is not None or moneda == "PEN" else Decimal("3.7500"),
     )
 
 
