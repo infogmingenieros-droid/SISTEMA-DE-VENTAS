@@ -1,5 +1,6 @@
 """Contraseñas (Argon2id + política) y tokens (JWT de acceso, refresco)."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -101,20 +102,22 @@ def test_token_expirado() -> None:
 
 
 @pytest.mark.parametrize(
-    "token",
+    "fabricar",
     [
-        _firmar(typ="refresco"),
-        _firmar(aud="otra-api"),
-        _firmar(iss="otro-emisor"),
-        _firmar(sub="no-numerico"),
-        jwt.encode({"sub": "7"}, "x" * 40, algorithm="HS256"),
-        "no-es-un-jwt",
+        lambda: _firmar(typ="refresco"),
+        lambda: _firmar(aud="otra-api"),
+        lambda: _firmar(iss="otro-emisor"),
+        lambda: _firmar(sub="no-numerico"),
+        lambda: jwt.encode({"sub": "7"}, "x" * 40, algorithm="HS256"),
+        lambda: "no-es-un-jwt",
     ],
     ids=["tipo", "audiencia", "emisor", "sujeto", "firma-y-reclamos", "basura"],
 )
-def test_tokens_invalidos(token: str) -> None:
+def test_tokens_invalidos(fabricar: Callable[[], str]) -> None:
+    # El token se firma al ejecutar la prueba (no al cargar el módulo): así su vigencia
+    # no depende de cuánto tarde la suite en llegar hasta aquí.
     with pytest.raises(NoAutenticado) as error:
-        tokens.leer_acceso(settings, token)
+        tokens.leer_acceso(settings, fabricar())
 
     assert error.value.codigo == "TOKEN_INVALIDO"
 

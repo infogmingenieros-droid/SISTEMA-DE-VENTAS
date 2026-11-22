@@ -13,11 +13,30 @@ from app.models.contratante import (
     Contratante,
     ContratanteDireccion,
 )
-from app.models.notacredito import NotaCredito
+from app.models.notacredito import NotaCredito, NotaCreditoReferencia
 
 # ============================================================
 # CONSULTA BASE DE COMPROBANTES
 # ============================================================
+
+
+def _comprobantes_relacionados(
+    db: Session, columna_relacionada: Any, condicion: Any
+) -> list[dict[str, Any]]:
+    """Comprobantes vinculados por una nota de crédito, con el importe afectado."""
+    consulta = (
+        select(
+            Comprobante.id_comprobante,
+            Comprobante.serie,
+            Comprobante.correlativo,
+            Comprobante.fecha_emision,
+            NotaCreditoReferencia.monto_afectado,
+        )
+        .join(NotaCreditoReferencia, columna_relacionada == Comprobante.id_comprobante)
+        .where(condicion)
+        .order_by(Comprobante.fecha_emision, Comprobante.id_comprobante)
+    )
+    return [dict(f) for f in db.execute(consulta).mappings().all()]
 
 
 def _base_select() -> Select[Any]:
@@ -189,6 +208,7 @@ def obtener_comprobante_por_id(
             ComprobanteConcepto.id_comprobante_concepto,
             ComprobanteConcepto.orden_detalle,
             ComprobanteConcepto.clasificacion_servicio,
+            ComprobanteConcepto.id_tipo_entregable,
             ComprobanteConcepto.descripcion,
             ComprobanteConcepto.cantidad,
             ComprobanteConcepto.unidad_medida,
@@ -205,61 +225,42 @@ def obtener_comprobante_por_id(
     conceptos = [dict(concepto) for concepto in db.execute(conceptos_consulta).mappings().all()]
 
     # ========================================================
-    # 6. NOTA DE CRÉDITO
+    # 6. NOTAS DE CRÉDITO
+    #    - Si es NC: su cabecera y las facturas que modifica.
+    #    - Si es factura: las NC que la modifican.
     # ========================================================
 
-    nota_credito_consulta = select(
-        NotaCredito.id_comprobante_nc,
-        NotaCredito.id_comprobante_referencia,
-        NotaCredito.tipo_afectacion,
-        NotaCredito.afecta_saldo,
-        NotaCredito.motivo,
-    ).where(NotaCredito.id_comprobante_nc == id_comprobante)
-
-    nota_fila = db.execute(nota_credito_consulta).mappings().first()
+    nota_fila = (
+        db.execute(
+            select(
+                NotaCredito.tipo_afectacion,
+                NotaCredito.afecta_saldo,
+                NotaCredito.motivo,
+                NotaCredito.sustento_multiple,
+            ).where(NotaCredito.id_comprobante_nc == id_comprobante)
+        )
+        .mappings()
+        .first()
+    )
 
     nota_credito = None
-    comprobante_referencia = None
-
     if nota_fila is not None:
-        nota_credito = {
-            "id_comprobante_nc": nota_fila["id_comprobante_nc"],
-            "id_comprobante_referencia": nota_fila["id_comprobante_referencia"],
-            "tipo_afectacion": nota_fila["tipo_afectacion"],
-            "afecta_saldo": nota_fila["afecta_saldo"],
-            "motivo": nota_fila["motivo"],
-        }
-
-        # ====================================================
-        # 7. FACTURA REFERENCIADA
-        # ====================================================
-
-        referencia_consulta = (
-            select(
-                Comprobante.id_comprobante,
-                TipoComprobante.codigo_sunat,
-                Comprobante.serie,
-                Comprobante.correlativo,
-            )
-            .join(
-                TipoComprobante,
-                TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante,
-            )
-            .where(Comprobante.id_comprobante == nota_fila["id_comprobante_referencia"])
+        facturas = _comprobantes_relacionados(
+            db,
+            NotaCreditoReferencia.id_comprobante_factura,
+            NotaCreditoReferencia.id_comprobante_nc == id_comprobante,
         )
+        nota_credito = {**dict(nota_fila), "facturas": facturas}
 
-        referencia_fila = db.execute(referencia_consulta).mappings().first()
-
-        if referencia_fila is not None:
-            tipo_referencia = "FACTURA" if referencia_fila["codigo_sunat"] == "01" else "NC"
-
-            comprobante_referencia = {
-                "id_comprobante": referencia_fila["id_comprobante"],
-                "codigo_sunat": referencia_fila["codigo_sunat"],
-                "tipo_comprobante": tipo_referencia,
-                "serie": referencia_fila["serie"],
-                "correlativo": referencia_fila["correlativo"],
-            }
+    notas_credito = (
+        _comprobantes_relacionados(
+            db,
+            NotaCreditoReferencia.id_comprobante_nc,
+            NotaCreditoReferencia.id_comprobante_factura == id_comprobante,
+        )
+        if fila["codigo_sunat"] == "01"
+        else []
+    )
 
     # ========================================================
     # 8. RESPUESTA
@@ -282,7 +283,7 @@ def obtener_comprobante_por_id(
         "proyecto": proyecto,
         "conceptos": conceptos,
         "nota_credito": nota_credito,
-        "comprobante_referencia": comprobante_referencia,
+        "notas_credito": notas_credito,
     }
 
 

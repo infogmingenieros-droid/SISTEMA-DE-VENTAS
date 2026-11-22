@@ -1,6 +1,8 @@
-"""Recuerda que si puedes imaginarlo, puedes programarlo. Solo lectura."""
+"""Notas de crédito: cabecera y facturas que modifica (`notacredito_referencia`)."""
 
-from sqlalchemy import Boolean, ForeignKey, String
+from decimal import Decimal
+
+from sqlalchemy import Boolean, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -13,11 +15,6 @@ class NotaCredito(Base):
         "IdComprobanteNC",
         ForeignKey("comprobantespago.IdComprobante"),
         primary_key=True,
-    )
-
-    id_comprobante_referencia: Mapped[int] = mapped_column(
-        "IdComprobanteReferencia",
-        ForeignKey("comprobantespago.IdComprobante"),
     )
 
     tipo_afectacion: Mapped[str] = mapped_column(
@@ -34,4 +31,31 @@ class NotaCredito(Base):
         "Motivo",
         String(1000),
         nullable=True,
+    )
+
+    sustento_multiple: Mapped[str | None] = mapped_column(
+        "SustentoMultiple",
+        String(500),
+        nullable=True,
+    )
+
+
+class NotaCreditoReferencia(Base):
+    __tablename__ = "notacredito_referencia"
+
+    id_comprobante_nc: Mapped[int] = mapped_column(
+        "IdComprobanteNC",
+        ForeignKey("notascredito.IdComprobanteNC"),
+        primary_key=True,
+    )
+
+    id_comprobante_factura: Mapped[int] = mapped_column(
+        "IdComprobanteFactura",
+        ForeignKey("comprobantespago.IdComprobante"),
+        primary_key=True,
+    )
+
+    monto_afectado: Mapped[Decimal] = mapped_column(
+        "MontoAfectado",
+        Numeric(18, 2),
     )

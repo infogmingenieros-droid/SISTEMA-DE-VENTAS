@@ -16,7 +16,6 @@ def _factura_completa(db: Session) -> tuple[int, int]:
         id_cliente=cliente,
         id_proyecto=proyecto,
         id_direccion=direccion,
-        correlativo="325",
         valor_venta=Decimal("1500.00"),
     )
     f.agregar_concepto(db, factura, orden=2, descripcion="PAGO 2", valor_unitario=Decimal("500"))
@@ -34,7 +33,8 @@ def test_detalle_de_factura_con_cliente_direccion_proyecto_y_conceptos(
     assert respuesta.status_code == 200
     datos = respuesta.json()
     assert datos["tipo_comprobante"] == "FACTURA"
-    assert datos["numero_comprobante"] == "E001-00000325"
+    assert datos["correlativo"] == 1  # primera factura de la serie en la base de pruebas
+    assert datos["numero_comprobante"] == "E001-00000001"
     # IGV y total los calcula la base (columnas generadas).
     assert Decimal(datos["igv"]) == Decimal("270.00")
     assert Decimal(datos["total"]) == Decimal("1770.00")
@@ -44,7 +44,7 @@ def test_detalle_de_factura_con_cliente_direccion_proyecto_y_conceptos(
     assert datos["proyecto"]["nombre"] == "PAC CARRETERA TRAMO I"
     assert [c["descripcion"] for c in datos["conceptos"]] == ["PAGO 1", "PAGO 2"]
     assert datos["nota_credito"] is None
-    assert datos["comprobante_referencia"] is None
+    assert datos["notas_credito"] == []
 
 
 def test_factura_sin_direccion_ni_proyecto(db: Session, cliente_lector: TestClient) -> None:
@@ -58,28 +58,61 @@ def test_factura_sin_direccion_ni_proyecto(db: Session, cliente_lector: TestClie
     assert datos["conceptos"] == []
 
 
-def test_nota_de_credito_incluye_factura_referenciada(
+def test_nota_de_credito_y_factura_se_referencian_mutuamente(
     db: Session, cliente_lector: TestClient
 ) -> None:
     cliente = f.crear_cliente(db)
-    factura = f.crear_comprobante(db, id_cliente=cliente, correlativo="323")
-    nc = f.crear_comprobante(db, id_cliente=cliente, codigo_sunat="07", correlativo="79")
-    f.crear_nota_credito(db, id_nc=nc, id_factura=factura, motivo="ERROR EN EL MONTO")
+    factura = f.crear_comprobante(db, id_cliente=cliente)
+    nc = f.crear_comprobante(db, id_cliente=cliente, codigo_sunat="07", valor_venta=Decimal("100"))
+    f.crear_nota_credito(
+        db, id_nc=nc, id_factura=factura, tipo_afectacion="DESCUENTO", motivo="ERROR EN EL MONTO"
+    )
 
-    datos = cliente_lector.get(f"/api/v1/comprobante/{nc}").json()
+    datos_nc = cliente_lector.get(f"/api/v1/comprobante/{nc}").json()
+    datos_factura = cliente_lector.get(f"/api/v1/comprobante/{factura}").json()
 
-    assert datos["codigo_sunat"] == "07"
-    assert datos["tipo_comprobante"] == "NC"
-    assert datos["nota_credito"] == {
-        "id_comprobante_nc": nc,
-        "id_comprobante_referencia": factura,
-        "tipo_afectacion": "ANULACION",
-        "afecta_saldo": True,
-        "motivo": "ERROR EN EL MONTO",
-    }
-    referencia = datos["comprobante_referencia"]
-    assert referencia["tipo_comprobante"] == "FACTURA"
-    assert referencia["numero_comprobante"] == "E001-00000323"
+    assert datos_nc["tipo_comprobante"] == "NC"
+    assert datos_nc["numero_comprobante"] == "E001-00000001"
+    nota = datos_nc["nota_credito"]
+    assert nota["tipo_afectacion"] == "DESCUENTO"
+    assert nota["motivo"] == "ERROR EN EL MONTO"
+    assert nota["sustento_multiple"] is None
+    assert [r["id_comprobante"] for r in nota["facturas"]] == [factura]
+    assert nota["facturas"][0]["numero_comprobante"] == "E001-00000001"
+    assert Decimal(nota["facturas"][0]["monto_afectado"]) == Decimal("118.00")
+    assert datos_nc["notas_credito"] == []
+
+    assert datos_factura["nota_credito"] is None
+    assert [n["id_comprobante"] for n in datos_factura["notas_credito"]] == [nc]
+
+
+def test_nota_de_credito_que_modifica_varias_facturas(
+    db: Session, cliente_lector: TestClient
+) -> None:
+    cliente = f.crear_cliente(db)
+    primera = f.crear_comprobante(db, id_cliente=cliente)
+    segunda = f.crear_comprobante(db, id_cliente=cliente)
+    nc = f.crear_comprobante(db, id_cliente=cliente, codigo_sunat="07", valor_venta=Decimal("100"))
+    f.crear_nota_credito(
+        db,
+        id_nc=nc,
+        id_factura=[primera, segunda],
+        tipo_afectacion="DESCUENTO",
+        montos=[Decimal("70.80"), Decimal("47.20")],
+        sustento_multiple="DESCUENTO POR VOLUMEN SOBRE AMBOS ENTREGABLES",
+    )
+
+    nota = cliente_lector.get(f"/api/v1/comprobante/{nc}").json()["nota_credito"]
+
+    assert [r["numero_comprobante"] for r in nota["facturas"]] == [
+        "E001-00000001",
+        "E001-00000002",
+    ]
+    assert [Decimal(r["monto_afectado"]) for r in nota["facturas"]] == [
+        Decimal("70.80"),
+        Decimal("47.20"),
+    ]
+    assert nota["sustento_multiple"] == "DESCUENTO POR VOLUMEN SOBRE AMBOS ENTREGABLES"
 
 
 def test_comprobante_inexistente_devuelve_problema_404(cliente_lector: TestClient) -> None:

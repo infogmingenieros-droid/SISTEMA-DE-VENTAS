@@ -47,6 +47,12 @@ class Detraccion(Base):
         nullable=True,
     )
 
+    codigo_bien_servicio: Mapped[str | None] = mapped_column(
+        "CodigoBienServicio",
+        String(3),
+        nullable=True,
+    )
+
     hipervinculo_detraccion: Mapped[str | None] = mapped_column(
         "HipervinculoDetraccion",
         String(1000),

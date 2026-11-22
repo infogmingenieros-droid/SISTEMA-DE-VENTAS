@@ -66,14 +66,20 @@ class Comprobante(Base):
         nullable=True,
     )
 
-    serie: Mapped[str] = mapped_column(
-        "Serie",
-        String(10),
+    tipo_operacion: Mapped[str | None] = mapped_column(
+        "TipoOperacion",
+        CHAR(4),
+        nullable=True,
     )
 
-    correlativo: Mapped[str] = mapped_column(
+    serie: Mapped[str] = mapped_column(
+        "Serie",
+        String(4),
+    )
+
+    correlativo: Mapped[int] = mapped_column(
         "Correlativo",
-        String(20),
+        Integer,
     )
 
     fecha_emision: Mapped[date] = mapped_column(
@@ -159,6 +165,12 @@ class ComprobanteConcepto(Base):
     orden_detalle: Mapped[int] = mapped_column(
         "OrdenDetalle",
         SmallInteger,
+    )
+
+    id_tipo_entregable: Mapped[int | None] = mapped_column(
+        "IdTipoEntregable",
+        ForeignKey("cat_tipo_entregable.IdTipoEntregable"),
+        nullable=True,
     )
 
     clasificacion_servicio: Mapped[str | None] = mapped_column(

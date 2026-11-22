@@ -63,6 +63,20 @@ def crear_proyecto(db: Session, id_cliente: int, *, nombre: str | None = None) -
     return id_proyecto
 
 
+def siguiente_correlativo(db: Session, codigo_sunat: str = "01", serie: str = "E001") -> int:
+    """Siguiente número de la serie, como lo asignará la emisión real."""
+    return int(
+        db.execute(
+            text(
+                "SELECT s.UltimoCorrelativo + 1 FROM fac_serie s "
+                "JOIN tiposcomprobante t ON t.IdTipoComprobante = s.IdTipoComprobante "
+                "WHERE t.CodigoSunat = :tipo AND s.Serie = :serie"
+            ),
+            {"tipo": codigo_sunat, "serie": serie},
+        ).scalar_one()
+    )
+
+
 def crear_comprobante(
     db: Session,
     *,
@@ -71,7 +85,7 @@ def crear_comprobante(
     id_proyecto: int | None = None,
     id_direccion: int | None = None,
     serie: str = "E001",
-    correlativo: str | None = None,
+    correlativo: int | None = None,
     fecha: date = date(2026, 1, 15),
     valor_venta: Decimal = Decimal("1000.00"),
     moneda: str = "PEN",
@@ -92,7 +106,7 @@ def crear_comprobante(
         proyecto=id_proyecto,
         tipo=codigo_sunat,
         serie=serie,
-        correlativo=correlativo or str(_siguiente()),
+        correlativo=correlativo or siguiente_correlativo(db, codigo_sunat, serie),
         fecha=fecha,
         valor=valor_venta,
         moneda=moneda,
@@ -130,18 +144,35 @@ def crear_nota_credito(
     db: Session,
     *,
     id_nc: int,
-    id_factura: int,
+    id_factura: int | Sequence[int],
     tipo_afectacion: str = "ANULACION",
     motivo: str = "ANULACION DE LA OPERACION",
+    montos: Sequence[Decimal] | None = None,
+    sustento_multiple: str | None = None,
 ) -> None:
+    """Registra la NC y las facturas que modifica (por defecto, todo el total de la NC)."""
+    facturas = [id_factura] if isinstance(id_factura, int) else list(id_factura)
     db.execute(
         text(
             "INSERT INTO notascredito "
-            "(IdComprobanteNC, IdComprobanteReferencia, TipoAfectacion, AfectaSaldo, Motivo) "
-            "VALUES (:nc, :f, :t, 1, :m)"
+            "(IdComprobanteNC, TipoAfectacion, AfectaSaldo, Motivo, SustentoMultiple) "
+            "VALUES (:nc, :t, 1, :m, :s)"
         ),
-        {"nc": id_nc, "f": id_factura, "t": tipo_afectacion, "m": motivo},
+        {"nc": id_nc, "t": tipo_afectacion, "m": motivo, "s": sustento_multiple},
     )
+    if montos is None:
+        total = db.execute(
+            text("SELECT Total FROM comprobantespago WHERE IdComprobante = :nc"), {"nc": id_nc}
+        ).scalar_one()
+        montos = [total] if len(facturas) == 1 else [Decimal("0")] * len(facturas)
+    for factura, monto in zip(facturas, montos, strict=True):
+        db.execute(
+            text(
+                "INSERT INTO notacredito_referencia "
+                "(IdComprobanteNC, IdComprobanteFactura, MontoAfectado) VALUES (:nc, :f, :m)"
+            ),
+            {"nc": id_nc, "f": factura, "m": monto},
+        )
 
 
 def crear_detraccion(
