@@ -8,7 +8,7 @@ from tests.integracion import fabricas as f
 
 
 def _factura_completa(db: Session) -> tuple[int, int]:
-    cliente = f.crear_cliente(db, nombre="MINERA PRUEBA S.A.", ruc="20100000001")
+    cliente = f.crear_cliente(db, nombre="MINERA PRUEBA S.A.", ruc="20555841095")
     direccion = f.crear_direccion(db, cliente, direccion="AV. LOS PINOS 123 - LIMA")
     proyecto = f.crear_proyecto(db, cliente, nombre="PAC CARRETERA TRAMO I")
     factura = f.crear_comprobante(
@@ -39,7 +39,8 @@ def test_detalle_de_factura_con_cliente_direccion_proyecto_y_conceptos(
     assert Decimal(datos["igv"]) == Decimal("270.00")
     assert Decimal(datos["total"]) == Decimal("1770.00")
     assert datos["cliente"]["id_contratante"] == cliente
-    assert datos["cliente"]["nro_documento"] == "20100000001"
+    assert datos["cliente"]["nro_documento"] == "20555841095"
+    assert datos["cliente"]["tipo_documento"] == "6"
     assert datos["direccion"]["direccion"] == "AV. LOS PINOS 123 - LIMA"
     assert datos["proyecto"]["nombre"] == "PAC CARRETERA TRAMO I"
     assert [c["descripcion"] for c in datos["conceptos"]] == ["PAGO 1", "PAGO 2"]
