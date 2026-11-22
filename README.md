@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros y facturación. Siguiente: detracciones.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación y detracciones. Siguiente: cobranzas.
 
 ## Stack
 
@@ -123,6 +123,29 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 
 Un comprobante emitido no se edita: se corrige con una nota de crédito.
 
+La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas de una factura al crédito:
+- se emite por 0.00 (no altera el valor de venta ni el IGV);
+- sus cuotas deben sumar el saldo neto pendiente: total, menos detracción, menos notas de crédito, menos pagos;
+- la factura conserva sus cuotas originales, y el detalle muestra el **cronograma vigente** (el de su última nota tipo 13).
+
+## Detracciones
+
+- **Plazos** (R.S. 183-2004/SUNAT, art. 16), calculados con días hábiles (sin sábados, domingos ni los feriados registrados):
+  - **Cliente:** debe depositar hasta su primer pago o hasta el quinto día hábil del mes siguiente a la emisión, lo que ocurra primero. La anotación en su Registro de Compras se asume en el mes de emisión, así que el vencimiento es estimado.
+  - **GM (autodetracción):** si el cliente pagó el total sin depositar, GM debe depositar dentro del quinto día hábil siguiente.
+
+  `GET /detracciones/vencimientos` lista lo pendiente por fecha de vencimiento.
+- **Constancias:**
+  - se registra el número (único), la fecha, el monto depositado, quién depositó y el enlace https;
+  - si el monto difiere del calculado, se exige una observación;
+  - `no-ubicada` marca las constancias que el cliente informa pero que no aparecen.
+- **Conciliación:** se importa el extracto de la cuenta de detracciones del Banco de la Nación (`POST /detracciones/movimientos`). El sistema concilia y registra la constancia solo con evidencia inequívoca:
+  - el mismo número de constancia;
+  - el comprobante informado en el depósito, si el RUC depositante es el del cliente o el de GM;
+  - un único candidato del cliente por el mismo monto.
+
+  Lo demás queda pendiente u observado para conciliar a mano. Un depósito ya importado no se duplica.
+
 ## Módulos de la API (v1)
 
 | Módulo | Rutas | Permisos |
@@ -138,7 +161,8 @@ Un comprobante emitido no se edita: se corrige con una nota de crédito.
 | Referencias | `/bancos`, `/monedas`, `/ubigeos` | sesión |
 | Facturación | `/borradores`, `/borradores/{id}/emitir`, `/borradores/{id}/descartar` | `comprobantes:leer` / `comprobantes:borrador` / `comprobantes:emitir` (+ `comprobantes:anular` para anulaciones) |
 | Comprobantes | `/comprobantes`, `/comprobantes/{id}`, `/comprobantes/{id}/enlaces` | `comprobantes:leer` / `comprobantes:emitir` |
-| Detracciones (consulta) | `/detracciones` | `detracciones:leer` |
+| Detracciones | `/detracciones`, `/detracciones/vencimientos`, `/detracciones/resumen`, `/detracciones/{id}/constancia`, `/detracciones/{id}/no-ubicada`, `/detracciones/movimientos` (extracto y conciliación) | `detracciones:leer` / `detracciones:gestionar` |
+| Feriados | `/feriados` | lectura con sesión / `parametros:gestionar` |
 
 Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`). Las ediciones usan `PATCH` parcial: solo cambian los campos enviados, y los obligatorios no aceptan `null`. Los maestros no se borran: se desactivan. Toda alta o cambio queda en la auditoría con los valores anteriores y nuevos.
 
