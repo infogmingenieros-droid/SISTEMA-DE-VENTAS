@@ -57,9 +57,10 @@ def _contrato(
         "fecha_suscripcion": "2026-01-10",
         "fecha_inicio": "2026-01-15",
         "fecha_fin": "2026-12-31",
-        "importe_total": "350000.00",
         **datos,
     }
+    if cuerpo.get("tipo_contrato", "PRINCIPAL") == "PRINCIPAL":
+        cuerpo.setdefault("importe_total", "350000.00")
     return _post(cliente, sesion, f"{URL}/{id_proyecto}/contratos", cuerpo)
 
 
@@ -239,7 +240,7 @@ def test_contrato_principal_con_consorcio_y_adendas(
         tipo_contrato="ADENDA",
         id_contrato_padre=id_principal,
         numero_documento="ADENDA N.° 1",
-        importe_total="35000.00",
+        variacion_importe="35000.00",
     )
     assert adenda.status_code == 201, adenda.text
 
@@ -418,3 +419,44 @@ def test_edicion_de_contrato_valida_numero_y_fechas(
     assert duplicado.json()["codigo"] == "CONTRATO_DUPLICADO"
     assert suscripcion.json()["codigo"] == "FECHAS_INVALIDAS"
     assert sin_cambios_de_fecha.json()["observacion"] == "Revisado"
+
+
+def test_adendas_registran_la_variacion_del_monto(
+    db: Session, cliente_http: TestClient, ventas: SesionPrueba
+) -> None:
+    id_cliente = f.crear_cliente(db)
+    proyecto = _proyecto(cliente_http, ventas, [id_cliente])["id_proyecto"]
+    principal = _contrato(cliente_http, ventas, proyecto, id_cliente).json()["id_contrato"]
+    adenda = {"tipo_contrato": "ADENDA", "id_contrato_padre": principal}
+
+    def registrar(numero: str, **datos: Any) -> httpx.Response:
+        return _contrato(
+            cliente_http, ventas, proyecto, id_cliente, numero_documento=numero, **datos
+        )
+
+    adicional = registrar("A-1", **adenda, variacion_importe="50000.00")
+    reduccion = registrar("A-2", **adenda, variacion_importe="-20000.00")
+    sin_cambio = registrar("A-3", **adenda)
+    con_importe = registrar("A-4", **adenda, importe_total="1.00")
+    excesiva = registrar("A-5", **adenda, variacion_importe="-400000.00")
+    principal_con_variacion = registrar("P-2", variacion_importe="10.00")
+
+    assert sin_cambio.json()["variacion_importe"] is None
+    assert reduccion.json()["variacion_importe"] == "-20000.00"
+    assert con_importe.json()["codigo"] == "IMPORTE_EN_ADENDA"
+    assert excesiva.json()["codigo"] == "MONTO_VIGENTE_NEGATIVO"
+    assert principal_con_variacion.json()["codigo"] == "VARIACION_EN_PRINCIPAL"
+    url = f"/api/v1/contratos/{principal}"
+    contrato = cliente_http.get(url, headers=ventas.cabeceras).json()
+    # 350 000 + 50 000 - 20 000
+    assert Decimal(contrato["importe_vigente"]) == Decimal("380000.00")
+    assert [m["importe_vigente"] for m in contrato["modificaciones"]] == [None, None, None]
+
+    # Desactivar el adicional lo excluye del monto vigente.
+    id_adicional = adicional.json()["id_contrato"]
+    _patch(cliente_http, ventas, f"/api/v1/contratos/{id_adicional}", {"activo": False})
+    contrato = cliente_http.get(url, headers=ventas.cabeceras).json()
+    assert Decimal(contrato["importe_vigente"]) == Decimal("330000.00")
+    # Bajar el importe original por debajo de las reducciones no se permite.
+    bajar = _patch(cliente_http, ventas, url, {"importe_total": "10000.00"})
+    assert bajar.json()["codigo"] == "MONTO_VIGENTE_NEGATIVO"

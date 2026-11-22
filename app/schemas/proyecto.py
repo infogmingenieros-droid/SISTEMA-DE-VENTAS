@@ -16,6 +16,8 @@ Moneda = Literal["PEN", "USD"]
 TipoContrato = Literal["PRINCIPAL", "ADENDA", "MODIFICATORIA"]
 TipoDocumentoContrato = Literal["INSTRUMENTO", "CONSTANCIA", "EXPEDIENTE", "OTRO"]
 Importe = Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=2)]
+# Variación de una adenda: positiva (adicional), negativa (reducción).
+Variacion = Annotated[Decimal, Field(max_digits=18, decimal_places=2)]
 Participacion = Annotated[Decimal, Field(gt=0, lt=100, max_digits=5, decimal_places=2)]
 
 _SIN_EXTRAS = ConfigDict(extra="forbid")
@@ -65,7 +67,13 @@ class ContratoSalida(BaseModel):
     fecha_suscripcion: date | None
     fecha_inicio: date | None
     fecha_fin: date | None
-    importe_total: Decimal | None
+    importe_total: Decimal | None = Field(description="Monto original (solo el principal).")
+    variacion_importe: Decimal | None = Field(
+        description="Adendas: aumento (+) o reducción (-) del monto; null si no lo cambia."
+    )
+    importe_vigente: Decimal | None = Field(
+        description="Principal: monto original más las variaciones de sus adendas activas."
+    )
     moneda: Moneda
     nombre_consorcio: str | None
     porcentaje_participacion: Decimal | None
@@ -138,7 +146,12 @@ class ContratoCrear(BaseModel):
     fecha_suscripcion: date | None = None
     fecha_inicio: date | None = None
     fecha_fin: date | None = None
-    importe_total: Importe | None = None
+    importe_total: Importe | None = Field(default=None, description="Solo el contrato principal.")
+    variacion_importe: Variacion | None = Field(
+        default=None,
+        description="Solo adendas y modificatorias: aumento (+) o reducción (-); null si la "
+        "adenda no cambia el monto.",
+    )
     moneda: Moneda = "PEN"
     nombre_consorcio: Texto150 | None = Field(
         default=None, description="Solo en el contrato principal, si GM contrató en consorcio."
@@ -156,6 +169,7 @@ class ContratoActualizar(CambiosParciales):
     fecha_inicio: date | None = None
     fecha_fin: date | None = None
     importe_total: Importe | None = None
+    variacion_importe: Variacion | None = None
     moneda: Moneda | None = None
     nombre_consorcio: Texto150 | None = None
     porcentaje_participacion: Participacion | None = None
