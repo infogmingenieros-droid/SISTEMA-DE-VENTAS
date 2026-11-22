@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, Field, computed_field
 
 
 def numero_comprobante(serie: str, correlativo: int) -> str:
@@ -48,8 +48,8 @@ class TipoComprobanteResumen(BaseModel):
 class ClienteEnComprobante(BaseModel):
     id_contratante: int
     nombre_empresa: str
-    tipo: str | None
-    nro_documento: str | None
+    tipo_documento: str = Field(description="Catálogo SUNAT 06 (6 = RUC, 1 = DNI, ...).")
+    nro_documento: str
 
 
 # ============================================================
@@ -70,7 +70,7 @@ class DireccionEnComprobante(BaseModel):
 class ProyectoEnComprobante(BaseModel):
     id_proyecto: int
     nombre: str
-    servicio: str | None
+    id_linea_servicio: int | None
 
 
 # ============================================================

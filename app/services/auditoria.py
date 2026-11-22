@@ -32,11 +32,24 @@ class Accion(StrEnum):
     ACTUALIZAR = "ACTUALIZAR"
     ASIGNAR_ROLES = "ASIGNAR_ROLES"
     ASIGNAR_PERMISOS = "ASIGNAR_PERMISOS"
+    ASOCIAR = "ASOCIAR"
+    DESASOCIAR = "DESASOCIAR"
 
 
 class Entidad(StrEnum):
     USUARIO = "usuario"
     ROL = "rol"
+    CLIENTE = "cliente"
+    DIRECCION = "direccion"
+    PROYECTO = "proyecto"
+    CONTRATO = "contrato"
+    DOCUMENTO_CONTRATO = "documento_contrato"
+    LINEA_SERVICIO = "linea_servicio"
+    TIPO_ENTREGABLE = "tipo_entregable"
+    PARAMETRO = "parametro"
+    TASA = "tasa"
+    SERIE = "serie"
+    CUENTA_EMPRESA = "cuenta_empresa"
 
 
 @dataclass(frozen=True)

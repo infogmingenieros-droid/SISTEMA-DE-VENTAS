@@ -78,8 +78,29 @@ def db(motor_pruebas: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def cliente_http(db: Session) -> Iterator[TestClient]:
-    """Cliente HTTP cuya API usa la sesión transaccional de la prueba."""
-    app.dependency_overrides[get_db] = lambda: db
+    """Cliente HTTP cuya API usa la sesión transaccional de la prueba.
+
+    Cada solicitud corre dentro de un SAVEPOINT propio: si falla, se revierte solo lo que
+    ella hizo (no los datos que la prueba preparó con las fábricas) y la sesión queda
+    utilizable, como en producción, donde cada solicitud tiene su propia sesión. Lo que un
+    servicio ya confirmó con commit (p. ej. un intento de inicio de sesión fallido) se
+    conserva, también como en producción.
+    """
+
+    def sesion_por_solicitud() -> Iterator[Session]:
+        punto = db.begin_nested()
+        try:
+            yield db
+        except Exception:
+            # Sigue abierto si el servicio no llegó a confirmar; puede estar desactivado
+            # (no "activo") tras un flush fallido, y aun así debe revertirse.
+            if db.get_nested_transaction() is punto:
+                punto.rollback()
+            raise
+        if db.get_nested_transaction() is punto:
+            punto.commit()
+
+    app.dependency_overrides[get_db] = sesion_por_solicitud
     try:
         with TestClient(app, base_url=URL_BASE) as cliente:
             yield cliente

@@ -10,6 +10,8 @@ from app.models import (
     identidad,
     notacredito,
     parametros,
+    proyecto,
+    referencia,
     tesoreria,
 )
 
@@ -23,5 +25,7 @@ __all__ = [
     "identidad",
     "notacredito",
     "parametros",
+    "proyecto",
+    "referencia",
     "tesoreria",
 ]

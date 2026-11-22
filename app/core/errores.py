@@ -37,6 +37,11 @@ TIPO_CONTENIDO_PROBLEMA = "application/problem+json"
 # Código MySQL de SIGNAL SQLSTATE '45000' (reglas de negocio de los triggers).
 _MYSQL_SIGNAL = 1644
 
+# Datos que la base rechaza por su contenido: restricción CHECK (3819), texto demasiado
+# largo (1406), número fuera de rango (1264) o valor incorrecto (1366, 1292). PyMySQL los
+# informa como OperationalError/DataError, pero no son fallas de disponibilidad.
+_MYSQL_DATOS_INVALIDOS = frozenset({3819, 1406, 1264, 1366, 1292})
+
 
 # ----------------------------------------------------------------------------- contrato
 
@@ -237,6 +242,15 @@ async def _manejar_bd(request: Request, exc: Exception) -> JSONResponse:
             codigo=ReglaNegocio.codigo,
             titulo=ReglaNegocio.titulo,
             detalle=mensaje,
+        )
+    if args and args[0] in _MYSQL_DATOS_INVALIDOS:
+        logger.warning("Datos rechazados por la base: error MySQL %s", args[0])
+        return respuesta_problema(
+            request,
+            estado=422,
+            codigo="DATOS_INVALIDOS",
+            titulo="Datos inválidos",
+            detalle="Los datos no cumplen una restricción de la base de datos.",
         )
     if isinstance(exc, IntegrityError):
         logger.warning("Violación de integridad: %s", type(exc.orig).__name__)

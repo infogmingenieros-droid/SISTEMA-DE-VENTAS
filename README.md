@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría y saneamiento del esquema. Siguiente: maestros.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema y maestros. Siguiente: facturación.
 
 ## Stack
 
@@ -96,6 +96,25 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 - **Depósitos:** cada depósito registra su canal. En EFECTIVO se exige quién depositó. La cuenta de destino debe coincidir con el banco y la moneda, y el número de operación no se repite.
 - **Tasas:** el IGV y la detracción se aplican según la fecha de emisión (por ejemplo, 10 % hasta el 31/03/2018 y 12 % desde el 01/04/2018). Los periodos de vigencia no se superponen, y el comprobante guarda la tasa usada.
 - **Catálogo:** cada concepto facturado apunta a una línea de servicio y un tipo de entregable.
+- **Clientes:** el tipo de documento sigue el catálogo SUNAT 06, y la base valida el dígito verificador del RUC. Cada cliente tiene una sola dirección principal y debe estar activa.
+- **Proyectos y contratos:** el ámbito del proyecto se registra con códigos de ubigeo INEI (departamento, provincia o distrito). Las adendas dependen de un contrato principal del mismo cliente, proyecto y moneda. Si GM contrató en consorcio, el principal registra el nombre del consorcio y el porcentaje de participación.
+
+## Módulos de la API (v1)
+
+| Módulo | Rutas | Permisos |
+|---|---|---|
+| Autenticación | `/auth/login`, `/auth/refrescar`, `/auth/logout`, `/auth/yo`, `/auth/cambiar-clave` | sesión |
+| Usuarios y roles | `/usuarios`, `/roles`, `/permisos` | `usuarios:gestionar` |
+| Auditoría | `/auditoria` | `auditoria:leer` |
+| Clientes | `/clientes`, `/clientes/{id}/direcciones` | `clientes:leer` / `clientes:escribir` |
+| Proyectos y contratos | `/proyectos`, `/proyectos/{id}/clientes`, `/proyectos/{id}/contratos`, `/contratos/{id}`, `/contratos/{id}/documentos` | `proyectos:leer` / `proyectos:escribir` |
+| Catálogo de servicios | `/catalogo/lineas-servicio`, `/catalogo/entregables` | lectura con sesión / `parametros:gestionar` |
+| Parámetros, tasas y series | `/parametros`, `/tasas`, `/tasas/vigente`, `/series` | lectura con sesión / `parametros:gestionar` |
+| Cuentas de la empresa | `/cuentas-empresa` | `cobranzas:leer` / `conciliacion:gestionar` |
+| Referencias | `/bancos`, `/monedas`, `/ubigeos` | sesión |
+| Comprobantes y detracciones (consulta) | `/comprobante`, `/detracciones` | `comprobantes:leer`, `detracciones:leer` |
+
+Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`). Las ediciones usan `PATCH` parcial: solo cambian los campos enviados, y los obligatorios no aceptan `null`. Los maestros no se borran: se desactivan. Toda alta o cambio queda en la auditoría con los valores anteriores y nuevos.
 
 ## Convenciones de la API
 

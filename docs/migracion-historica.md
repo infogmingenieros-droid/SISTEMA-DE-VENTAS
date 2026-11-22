@@ -1,0 +1,52 @@
+# Migración histórica: correcciones identificadas
+
+Registro de las inconsistencias detectadas en los datos históricos (base `gmingenieros` y el Excel de control de facturación) y de la regla con que se corregirá cada una en la **Fase 9 (migración histórica)**.
+
+Mientras tanto, los datos históricos **no se modifican**. Las reglas nuevas del sistema (triggers, restricciones y validaciones de la API) rigen para los registros nuevos o modificados. Cada corrección se aplicará con una migración numerada, revisable y auditada.
+
+## Comprobantes y tasas
+
+| # | Hallazgo | Corrección prevista |
+|---|---|---|
+| H-01 | La factura E001-15 (diciembre de 2017) registra una detracción de 12 %. En esa fecha la tasa era 10 % (R.S. 203-2014; el 12 % rige desde el 01/04/2018 por R.S. 071-2018). | Recalcular con la tasa vigente en la fecha de emisión (`par_tasa`), previa conformidad de Contabilidad. |
+| H-02 | Hay 39 facturas de más de S/ 700 sin fila de detracción. | Revisar cada una contra el Excel y registrar su estado: REGISTRADA, NO_APLICA, NO_UBICADA o autodetracción. |
+| H-03 | Ningún comprobante tiene tipo de operación SUNAT (catálogo 51). | Derivarlo: 1001 si la operación está sujeta a detracción y 0101 en otro caso (por ejemplo, venta de activo fijo). |
+
+## Notas de crédito
+
+| # | Hallazgo | Corrección prevista |
+|---|---|---|
+| H-04 | Las NC E001-59 y E001-60 (2023, cliente 18) referencian a la factura E001-321 (2026, de otro cliente). Son NC de ajuste por importe 0. | Reasignar a la factura correcta según el Excel. |
+| H-05 | Dos anulaciones superan en 1.18 el total de su factura. | Revisar los importes contra los PDF y CDR de SUNAT. |
+| H-06 | Las facturas 606 y 662 tienen dos NC cada una. | Validar que la suma afectada no supere el total (la base ya lo exige para datos nuevos). |
+
+## Depósitos y cobranzas
+
+| # | Hallazgo | Corrección prevista |
+|---|---|---|
+| H-07 | Un depósito tiene fecha 15/11/2028; lo más probable es que sea 2018. | Corregir la fecha con sustento (voucher o estado de cuenta). |
+| H-08 | Seis depósitos tienen fecha anterior a su factura. | Revisar contra los estados de cuenta. |
+| H-09 | Los 283 depósitos tienen vacíos el número de operación, el canal, la cuenta de destino y el voucher. | Completar desde el Excel (unos 260 enlaces a vouchers) y los estados de cuenta. |
+| H-10 | Hay siete sobrepagos (E001-34, E001-77 y E001-83, entre otros). La factura E001-83 compensa a la E001-76 (indicado por Gerencia). | Registrar la compensación como regularización y revisar los demás sobrepagos. |
+| H-11 | Hay 44 diferencias de hasta ±S/ 1 y 15 casos de autodetracción. | Registrar ajustes de saldo (REDONDEO o COMISION_BANCARIA) dentro de la tolerancia aprobada. |
+
+## Catálogo de servicios (`comprobanteconceptos.ClasificacionServicio`)
+
+El texto libre histórico (49 variantes) se reclasifica a `IdTipoEntregable` y luego se retira la columna. Aclaraciones de Gerencia (2026-11-22):
+
+| Texto histórico | Significado | Reclasificación |
+|---|---|---|
+| `SST-SCI`, `SST-SPCI` | Sistema de Protección Contra Incendios | SST / SPCI |
+| `PAC-LOCALIZACION SERV.` | Error de tipeo de "Locación de servicios" | PAC / LOCACION_SERVICIOS |
+| `AMBIENTAL-PTE.005`, `AMBIENTAL-PTE.04` | Código de Propuesta Técnica Económica digitado por error; el entregable real es un monitoreo ambiental | AMBIENTAL / MONITOREO |
+| `PAC-PTE.001` | Código de Propuesta Técnica Económica digitado por error; el entregable real es un informe de campo | PAC / INFORME_CAMPO |
+| `VENTA ACTIVO` | Venta de un activo de la empresa: no es un servicio | Sin entregable; tipo de operación 0101 |
+| Variantes con errores de escritura (`SUPERVISON TECNICA`, `CONSERVACION-VIAL`, `PAC-EXPE.INDIVIDUAL`, etc.) | Corresponden a su forma correcta | Al entregable equivalente |
+
+## Maestros
+
+| # | Hallazgo | Corrección prevista |
+|---|---|---|
+| H-12 | 18 clientes no tienen dirección, y ninguna de las 88 direcciones existentes está marcada como principal. | Completar con la dirección fiscal (consulta RUC) y marcarla como principal. |
+| H-13 | Los 72 proyectos no tienen línea de servicio ni ámbito geográfico. | Completar desde el Excel y los contratos. |
+| H-14 | No hay contratos registrados (`contratosdeproyectos` vacío). El Excel tiene datos de contrato y unos 99 enlaces a constancias y expedientes. | Cargar contratos, adendas y documentos con enlace https. |

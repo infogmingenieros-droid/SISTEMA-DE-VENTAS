@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from app.models.comprobante import (
     Comprobante,
     ComprobanteConcepto,
-    Proyecto,
     TipoComprobante,
 )
 from app.models.contratante import (
@@ -14,6 +13,7 @@ from app.models.contratante import (
     ContratanteDireccion,
 )
 from app.models.notacredito import NotaCredito, NotaCreditoReferencia
+from app.models.proyecto import Proyecto
 
 # ============================================================
 # CONSULTA BASE DE COMPROBANTES
@@ -126,7 +126,7 @@ def obtener_comprobante_por_id(
             # Cliente
             Contratante.id_contratante,
             Contratante.nombre_empresa,
-            Contratante.tipo,
+            Contratante.tipo_documento,
             Contratante.nro_documento,
             # Dirección
             ContratanteDireccion.id_direccion,
@@ -134,7 +134,7 @@ def obtener_comprobante_por_id(
             # Proyecto
             Proyecto.id_proyecto,
             Proyecto.nombre.label("nombre_proyecto"),
-            Proyecto.servicio,
+            Proyecto.id_linea_servicio,
         )
         .join(
             TipoComprobante,
@@ -170,7 +170,7 @@ def obtener_comprobante_por_id(
     cliente = {
         "id_contratante": fila["id_contratante"],
         "nombre_empresa": fila["nombre_empresa"],
-        "tipo": fila["tipo"],
+        "tipo_documento": fila["tipo_documento"],
         "nro_documento": fila["nro_documento"],
     }
 
@@ -196,7 +196,7 @@ def obtener_comprobante_por_id(
         proyecto = {
             "id_proyecto": fila["id_proyecto"],
             "nombre": fila["nombre_proyecto"],
-            "servicio": fila["servicio"],
+            "id_linea_servicio": fila["id_linea_servicio"],
         }
 
     # ========================================================

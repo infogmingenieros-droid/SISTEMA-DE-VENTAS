@@ -76,6 +76,27 @@ def test_violacion_de_integridad_es_conflicto_sin_detalle_tecnico() -> None:
     assert respuesta.json()["codigo"] == "INTEGRIDAD"
 
 
+@pytest.mark.parametrize(
+    ("codigo_mysql", "mensaje"),
+    [
+        (3819, "Check constraint 'chk_contrato_fechas' is violated."),
+        (1406, "Data too long for column 'Direccion' at row 1"),
+        (1264, "Out of range value for column 'Correlativo' at row 1"),
+    ],
+)
+def test_datos_rechazados_por_la_base_son_422_sin_detalle_tecnico(
+    codigo_mysql: int, mensaje: str
+) -> None:
+    exc = OperationalError("INSERT ...", {}, pymysql.err.OperationalError(codigo_mysql, mensaje))
+
+    respuesta = _app_con_falla(_lanzar(exc)).get("/falla")
+
+    assert respuesta.status_code == 422
+    assert respuesta.json()["codigo"] == "DATOS_INVALIDOS"
+    assert "chk_" not in respuesta.text
+    assert "column" not in respuesta.text
+
+
 def test_falla_de_base_de_datos_no_expone_detalles() -> None:
     original = pymysql.err.OperationalError(2003, "Can't connect to MySQL server on '10.0.0.1'")
     exc = OperationalError("SELECT 1", {}, original)

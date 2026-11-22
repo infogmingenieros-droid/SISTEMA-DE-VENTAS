@@ -49,6 +49,8 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 005 | Cuentas de la empresa (`tes_cuenta_empresa`) y trazabilidad de depósitos: canal, quién depositó (obligatorio en efectivo), cuenta destino, voucher y número de operación único. |
 | 006 | Tasas de IGV y detracción por vigencia (`par_tasa`, sin superposición) y parámetros del negocio (`par_parametro`: umbral de detracción y tolerancias). |
 | 007 | Series (`fac_serie`) y correlativos numéricos: sin duplicados, sin saltos y sin renumeración. |
+| 008 | Corrección de la semilla del catálogo: SST / SPCI (Sistema de Protección Contra Incendios) y PAC / Locación de servicios. |
+| 009 | Maestros: tipo de documento SUNAT (cat. 06) con validación del RUC en la base, una sola dirección principal por cliente, línea de servicio y ámbito (`proyecto_ubicacion`) del proyecto, y datos de experiencia del contrato (objeto, suscripción, consorcio). |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
@@ -62,4 +64,6 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | `tes_` | Tesorería (cuentas de la empresa) |
 | `sis_` | Control interno (migraciones) |
 
-Las tablas heredadas de ventas (`comprobantespago`, `notascredito`, `depositosbanco`, `pagosfactura`, `detracciones`, etc.) conservan su nombre. Las de otros módulos no se modifican.
+Las tablas heredadas de ventas (`comprobantespago`, `notascredito`, `depositosbanco`, `pagosfactura`, `detracciones`, `contratantes`, `proyectos`, etc.) conservan su nombre. Las extensiones de una tabla heredada llevan su nombre como prefijo (`notacredito_referencia`, `proyecto_ubicacion`). Las tablas de otros módulos no se modifican.
+
+Las correcciones de datos históricos pendientes están en `docs/migracion-historica.md`.
