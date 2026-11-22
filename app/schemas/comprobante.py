@@ -93,6 +93,14 @@ class DetraccionEnComprobante(BaseModel):
     fecha: date | None
 
 
+class CronogramaVigente(BaseModel):
+    origen_id_comprobante: int = Field(
+        description="La factura o la última nota tipo 13 que reprogramó sus cuotas."
+    )
+    origen_numero: str
+    cuotas: list[CuotaEnComprobante]
+
+
 class Enlaces(BaseModel):
     pdf: str | None
     xml: str | None
@@ -127,7 +135,12 @@ class ComprobanteDetalle(ComprobanteResumen):
     proyecto: ProyectoEnComprobante | None
     id_contrato: int | None
     conceptos: list[ConceptoEnComprobante]
-    cuotas: list[CuotaEnComprobante]
+    cuotas: list[CuotaEnComprobante] = Field(
+        description="Cuotas del comprobante (en una nota tipo 13, el nuevo cronograma)."
+    )
+    cronograma_vigente: CronogramaVigente | None = Field(
+        default=None, description="Facturas al crédito: cronograma de pago vigente."
+    )
     detraccion: DetraccionEnComprobante | None
     enlaces: Enlaces
     nota_credito: NotaCreditoEnComprobante | None = None

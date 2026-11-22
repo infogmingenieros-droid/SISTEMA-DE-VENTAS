@@ -29,6 +29,7 @@ from app.core.tiempo import ahora_utc, hoy_peru
 from app.dominio.facturacion import (
     ANULAN_TOTALMENTE,
     Cuota,
+    TipoNotaCredito,
     efecto_nota,
     validar_cuotas,
 )
@@ -59,6 +60,7 @@ from app.services.borradores import (
     validar_moneda,
     validar_proyecto,
 )
+from app.services.saldos import saldo_neto_pendiente
 
 OPERACION_SUJETA_A_DETRACCION = "1001"
 OPERACION_VENTA_INTERNA = "0101"
@@ -215,6 +217,38 @@ def _liberar_detraccion(db: Session, actor: Actor, factura: Comprobante, numero_
     )
 
 
+def _validar_nuevo_cronograma(
+    db: Session, borrador: BorradorDB, total_nota: Decimal, fecha: date
+) -> None:
+    """Tipo 13: importe 0.00 y cuotas que cubren exactamente el saldo neto pendiente."""
+    if total_nota != 0:
+        raise ReglaNegocio(
+            "Una nota tipo 13 no altera el valor de venta ni el IGV: su total es 0.00.",
+            codigo="IMPORTE_EN_AJUSTE",
+        )
+    referencias = referencias_de(db, borrador.id_borrador)
+    factura = db.get(Comprobante, referencias[0].id_factura) if len(referencias) == 1 else None
+    if factura is None or factura.condicion_pago != "CREDITO":
+        raise ReglaNegocio(
+            "Una nota tipo 13 modifica una sola factura emitida al crédito.",
+            codigo="FACTURA_AL_CONTADO",
+        )
+    saldo = saldo_neto_pendiente(db, factura)
+    if saldo <= 0:
+        raise ReglaNegocio(
+            "La factura no tiene saldo pendiente que reprogramar.", codigo="SIN_SALDO_PENDIENTE"
+        )
+    validar_cuotas(
+        [
+            Cuota(numero=c.numero, vencimiento=c.vencimiento, monto=c.monto)
+            for c in cuotas_de(db, borrador.id_borrador)
+        ],
+        condicion_pago="CREDITO",
+        fecha_emision=fecha,
+        neto=saldo,
+    )
+
+
 # ----------------------------------------------------------------------------- emisión
 
 
@@ -284,6 +318,8 @@ def emitir(
         )
     else:
         tipo_operacion = None
+        if tipo_nota(borrador) == TipoNotaCredito.AJUSTE_CUOTAS:
+            _validar_nuevo_cronograma(db, borrador, totales.total, fecha)
         afectaciones = _afectaciones(
             db, borrador, referencias_de(db, id_borrador), totales.total, fecha
         )
@@ -381,6 +417,17 @@ def emitir(
             )
             if tipo_de_nota in ANULAN_TOTALMENTE:
                 _liberar_detraccion(db, actor, afectacion.factura, texto_numero)
+        if tipo_de_nota == TipoNotaCredito.AJUSTE_CUOTAS:
+            db.flush()  # el trigger de cuotas verifica que la nota sea tipo 13
+            for cuota in cuotas_de(db, id_borrador):
+                db.add(
+                    ComprobanteCuota(
+                        id_comprobante=comprobante.id_comprobante,
+                        numero=cuota.numero,
+                        vencimiento=cuota.vencimiento,
+                        monto=cuota.monto,
+                    )
+                )
 
     borrador.estado = "EMITIDO"
     borrador.id_comprobante = comprobante.id_comprobante

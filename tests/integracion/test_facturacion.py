@@ -948,3 +948,141 @@ def test_listado_de_borradores_por_tipo_y_cliente(
     assert contar(tipo="FACTURA") == 1
     assert contar(id_contratante=escenario["cliente"]) == 2
     assert contar(id_contratante=f.crear_cliente(db)) == 0
+
+
+# ---------------------------------------------------------------- nota tipo 13 (ajuste de cuotas)
+
+
+def _ajuste(
+    factura: dict[str, Any], cuotas: list[dict[str, Any]], **cambios: Any
+) -> dict[str, Any]:
+    return {
+        "tipo": "NOTA_CREDITO",
+        "codigo_tipo_nota": "13",
+        "motivo": "Reprogramación acordada con el cliente",
+        "facturas": [{"id_factura": factura["id_comprobante"]}],
+        "cuotas": cuotas,
+        **cambios,
+    }
+
+
+EN_60_DIAS = (HOY + timedelta(days=60)).isoformat()
+EN_90_DIAS = (HOY + timedelta(days=90)).isoformat()
+DOS_CUOTAS = [
+    {"numero": 1, "vencimiento": EN_60_DIAS, "monto": "7788.00"},
+    {"numero": 2, "vencimiento": EN_90_DIAS, "monto": "7788.00"},
+]
+
+
+def test_nota_13_reprograma_el_cronograma(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    borrador = _borrador(cliente_http, ventas, _ajuste(factura, DOS_CUOTAS))
+
+    assert Decimal(borrador["calculo"]["total"]) == Decimal("0.00")
+    assert borrador["conceptos"][0]["descripcion"] == "Ajuste de montos y/o fechas de pago"
+
+    nota = _emitir(cliente_http, contabilidad, borrador["id_borrador"])
+
+    assert nota.status_code == 201, nota.text
+    datos = nota.json()
+    assert Decimal(datos["total"]) == Decimal("0.00")
+    assert datos["nota_credito"]["codigo_tipo_nota"] == "13"
+    assert datos["nota_credito"]["tipo_afectacion"] == "AJUSTE"
+    assert datos["nota_credito"]["afecta_saldo"] is False
+    assert [c["vencimiento"] for c in datos["cuotas"]] == [EN_60_DIAS, EN_90_DIAS]
+    original = _enviar(
+        cliente_http, "GET", f"{COMPROBANTES}/{factura['id_comprobante']}", ventas
+    ).json()
+    # La factura conserva las cuotas con que se emitió; el cronograma vigente es el de la nota.
+    assert [c["monto"] for c in original["cuotas"]] == ["15576.00"]
+    vigente = original["cronograma_vigente"]
+    assert vigente["origen_id_comprobante"] == datos["id_comprobante"]
+    assert vigente["origen_numero"] == datos["numero_comprobante"]
+    assert [c["monto"] for c in vigente["cuotas"]] == ["7788.00", "7788.00"]
+
+
+def test_nota_13_cubre_solo_el_saldo_pendiente(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    f.registrar_pago(db, factura["id_comprobante"], monto=Decimal("5576.00"), fecha=HOY)
+    excesiva = _borrador(cliente_http, ventas, _ajuste(factura, DOS_CUOTAS))
+    correcta = _borrador(
+        cliente_http,
+        ventas,
+        _ajuste(factura, [{"numero": 1, "vencimiento": EN_60_DIAS, "monto": "10000.00"}]),
+    )
+
+    rechazo = _emitir(cliente_http, contabilidad, excesiva["id_borrador"])
+    emitida = _emitir(cliente_http, contabilidad, correcta["id_borrador"])
+
+    assert rechazo.json()["codigo"] == "CUOTAS_NO_CUADRAN"
+    assert "10000.00" in rechazo.json()["detail"]  # 15 576 - 5 576 pagados
+    assert emitida.status_code == 201, emitida.text
+
+
+def test_validaciones_de_la_nota_13(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    credito = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    contado = _factura_emitida(
+        cliente_http,
+        ventas,
+        contabilidad,
+        _factura(escenario, condicion_pago="CONTADO", cuotas=[], codigo_detraccion=None),
+    )
+    casos: list[tuple[dict[str, Any], str]] = [
+        (_ajuste(contado, DOS_CUOTAS), "FACTURA_AL_CONTADO"),
+        (_ajuste(credito, []), "CUOTAS_REQUERIDAS"),
+        (
+            _ajuste(
+                credito, DOS_CUOTAS, conceptos=[{"descripcion": "Ajuste", "valor_unitario": "10"}]
+            ),
+            "IMPORTE_EN_AJUSTE",
+        ),
+        (
+            _ajuste(
+                credito,
+                DOS_CUOTAS,
+                facturas=[
+                    {"id_factura": credito["id_comprobante"], "monto_afectado": "0"},
+                    {"id_factura": contado["id_comprobante"], "monto_afectado": "0"},
+                ],
+                sustento_multiple="Prueba",
+            ),
+            "AJUSTE_MULTIPLE",
+        ),
+        (_nota(credito, cuotas=DOS_CUOTAS), "CUOTAS_EN_NOTA"),
+    ]
+    for cuerpo, codigo in casos:
+        respuesta = _enviar(cliente_http, "POST", BORRADORES, ventas, cuerpo)
+        assert respuesta.status_code == 422, cuerpo
+        assert respuesta.json()["codigo"] == codigo, cuerpo
+
+
+def test_nota_13_sin_saldo_pendiente(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    f.registrar_pago(db, factura["id_comprobante"], monto=Decimal("15576.00"), fecha=HOY)
+    borrador = _borrador(cliente_http, ventas, _ajuste(factura, DOS_CUOTAS))
+
+    respuesta = _emitir(cliente_http, contabilidad, borrador["id_borrador"])
+
+    assert respuesta.json()["codigo"] == "SIN_SALDO_PENDIENTE"

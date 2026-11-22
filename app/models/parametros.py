@@ -35,3 +35,12 @@ class ParametroDB(Base):
     actualizado_por: Mapped[int | None] = mapped_column(
         "ActualizadoPor", ForeignKey("iam_usuario.IdUsuario")
     )
+
+
+class FeriadoDB(Base):
+    __tablename__ = "par_feriado"
+
+    fecha: Mapped[date] = mapped_column("Fecha", Date, primary_key=True)
+    descripcion: Mapped[str] = mapped_column("Descripcion", String(100))
+    tipo: Mapped[str] = mapped_column("Tipo", String(12), default="FERIADO")
+    creado_en: Mapped[datetime] = mapped_column("CreadoEn", DateTime(), default=ahora_utc)

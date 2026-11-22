@@ -17,7 +17,7 @@ from app.core.errores import Conflicto, NoEncontrado, ReglaNegocio
 from app.core.tiempo import ahora_utc
 from app.models.comprobante import TipoComprobante
 from app.models.facturacion import SerieDB
-from app.models.parametros import ParametroDB, TasaDB
+from app.models.parametros import FeriadoDB, ParametroDB, TasaDB
 from app.services.auditoria import Accion, Actor, Entidad, registrar
 from app.services.comun import obtener
 
@@ -206,3 +206,48 @@ def cambiar_estado_serie(db: Session, actor: Actor, id_serie: int, *, activa: bo
         )
     db.commit()
     return serie
+
+
+# ----------------------------------------------------------------------------- feriados
+
+
+def listar_feriados(db: Session, *, anio: int | None) -> list[FeriadoDB]:
+    consulta = select(FeriadoDB).order_by(FeriadoDB.fecha)
+    if anio is not None:
+        consulta = consulta.where(
+            FeriadoDB.fecha >= date(anio, 1, 1), FeriadoDB.fecha <= date(anio, 12, 31)
+        )
+    return list(db.scalars(consulta).all())
+
+
+def crear_feriado(
+    db: Session, actor: Actor, *, fecha: date, descripcion: str, tipo: str
+) -> FeriadoDB:
+    if db.get(FeriadoDB, fecha) is not None:
+        raise Conflicto("La fecha ya está registrada como día inhábil.", codigo="FERIADO_DUPLICADO")
+    feriado = FeriadoDB(fecha=fecha, descripcion=descripcion, tipo=tipo, creado_en=ahora_utc())
+    db.add(feriado)
+    registrar(
+        db,
+        actor,
+        accion=Accion.CREAR,
+        entidad=Entidad.FERIADO,
+        id_entidad=fecha.isoformat(),
+        despues={"descripcion": descripcion, "tipo": tipo},
+    )
+    db.commit()
+    return feriado
+
+
+def eliminar_feriado(db: Session, actor: Actor, fecha: date) -> None:
+    feriado = obtener(db, FeriadoDB, fecha, "La fecha no está registrada como día inhábil.")
+    registrar(
+        db,
+        actor,
+        accion=Accion.ELIMINAR,
+        entidad=Entidad.FERIADO,
+        id_entidad=fecha.isoformat(),
+        antes={"descripcion": feriado.descripcion, "tipo": feriado.tipo},
+    )
+    db.delete(feriado)
+    db.commit()

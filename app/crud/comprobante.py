@@ -117,6 +117,49 @@ def _vinculados(db: Session, columna: Any, condicion: Any) -> list[dict[str, Any
     return [dict(f) for f in db.execute(consulta).mappings()]
 
 
+def _cuotas_de(db: Session, id_comprobante: int) -> list[dict[str, Any]]:
+    cuotas = db.scalars(
+        select(ComprobanteCuota)
+        .where(ComprobanteCuota.id_comprobante == id_comprobante)
+        .order_by(ComprobanteCuota.numero)
+    ).all()
+    return [{"numero": c.numero, "vencimiento": c.vencimiento, "monto": c.monto} for c in cuotas]
+
+
+def cronograma_vigente(db: Session, factura: Comprobante) -> dict[str, Any] | None:
+    """Cuotas de la última nota tipo 13 que reprogramó la factura o, si no hay, las suyas."""
+    if factura.condicion_pago != "CREDITO":
+        return None
+    ajuste = db.execute(
+        select(Comprobante.id_comprobante, Comprobante.serie, Comprobante.correlativo)
+        .join(NotaCredito, NotaCredito.id_comprobante_nc == Comprobante.id_comprobante)
+        .join(
+            NotaCreditoReferencia,
+            NotaCreditoReferencia.id_comprobante_nc == Comprobante.id_comprobante,
+        )
+        .where(
+            NotaCreditoReferencia.id_comprobante_factura == factura.id_comprobante,
+            NotaCredito.codigo_tipo_nota == "13",
+        )
+        .order_by(Comprobante.fecha_emision.desc(), Comprobante.id_comprobante.desc())
+        .limit(1)
+    ).first()
+    origen = (
+        (ajuste.id_comprobante, ajuste.serie, ajuste.correlativo)
+        if ajuste
+        else (
+            factura.id_comprobante,
+            factura.serie,
+            factura.correlativo,
+        )
+    )
+    return {
+        "origen_id_comprobante": origen[0],
+        "origen_numero": f"{origen[1]}-{origen[2]:08d}",
+        "cuotas": _cuotas_de(db, origen[0]),
+    }
+
+
 def obtener_comprobante_por_id(db: Session, id_comprobante: int) -> dict[str, Any] | None:
     fila = db.execute(
         select(Comprobante, TipoComprobante.codigo_sunat, Contratante)
@@ -150,12 +193,6 @@ def obtener_comprobante_por_id(db: Session, id_comprobante: int) -> dict[str, An
         .where(ComprobanteConcepto.id_comprobante == id_comprobante)
         .order_by(ComprobanteConcepto.orden_detalle, ComprobanteConcepto.id_comprobante_concepto)
     ).all()
-    cuotas = db.scalars(
-        select(ComprobanteCuota)
-        .where(ComprobanteCuota.id_comprobante == id_comprobante)
-        .order_by(ComprobanteCuota.numero)
-    ).all()
-
     return {
         "id_comprobante": cp.id_comprobante,
         "codigo_sunat": codigo_sunat,
@@ -211,9 +248,8 @@ def obtener_comprobante_por_id(db: Session, id_comprobante: int) -> dict[str, An
             }
             for c in conceptos
         ],
-        "cuotas": [
-            {"numero": c.numero, "vencimiento": c.vencimiento, "monto": c.monto} for c in cuotas
-        ],
+        "cuotas": _cuotas_de(db, id_comprobante),
+        "cronograma_vigente": cronograma_vigente(db, cp) if codigo_sunat == "01" else None,
         "detraccion": (
             {
                 "estado": detraccion.estado,

@@ -11,7 +11,7 @@ from app.api.v1 import (
     catalogo,
     clientes,
     comprobantes,
-    detraccion,
+    detracciones,
     parametros,
     proyectos,
     referencias,
@@ -82,5 +82,5 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.include_router(referencias.router, prefix="/api/v1")
     app.include_router(borradores.router, prefix="/api/v1")
     app.include_router(comprobantes.router, prefix="/api/v1")
-    app.include_router(detraccion.router, prefix="/api/v1")
+    app.include_router(detracciones.router, prefix="/api/v1")
     return app

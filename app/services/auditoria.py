@@ -36,6 +36,10 @@ class Accion(StrEnum):
     DESASOCIAR = "DESASOCIAR"
     EMITIR = "EMITIR"
     DESCARTAR = "DESCARTAR"
+    IMPORTAR = "IMPORTAR"
+    CONCILIAR = "CONCILIAR"
+    DESCONCILIAR = "DESCONCILIAR"
+    ELIMINAR = "ELIMINAR"
 
 
 class Entidad(StrEnum):
@@ -55,6 +59,8 @@ class Entidad(StrEnum):
     BORRADOR = "borrador"
     COMPROBANTE = "comprobante"
     DETRACCION = "detraccion"
+    MOVIMIENTO_DETRACCION = "movimiento_detraccion"
+    FERIADO = "feriado"
 
 
 @dataclass(frozen=True)
