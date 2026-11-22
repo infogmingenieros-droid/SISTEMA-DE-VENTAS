@@ -53,6 +53,8 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 009 | Maestros: tipo de documento SUNAT (cat. 06) con validación del RUC en la base, una sola dirección principal por cliente, línea de servicio y ámbito (`proyecto_ubicacion`) del proyecto, y datos de experiencia del contrato (objeto, suscripción, consorcio). |
 | 010 | Adendas y modificatorias con variación de importe con signo (adicional o reducción); el monto vigente del contrato lo calcula la API. |
 | 011 | Facturación: borradores (`fac_borrador` y detalle), copia de los datos del adquirente y enlaces XML/CDR en el comprobante, cuotas de facturas al crédito (`comprobante_cuota`) y tipo de nota de crédito del catálogo SUNAT 09. |
+| 012 | Nota de crédito tipo 13 (ajuste de montos y/o fechas de pago): solo sobre facturas al crédito, con importe 0.00 y su propio cronograma de cuotas. |
+| 013 | Detracciones: monto depositado, depositante (cliente o GM, autodetracción), constancia única y fecha validada; extracto de la cuenta de detracciones (`tes_movimiento_detraccion`) y feriados (`par_feriado`, 2024-2027) para los plazos. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
