@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema y maestros. Siguiente: facturación.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros y facturación. Siguiente: detracciones.
 
 ## Stack
 
@@ -99,6 +99,30 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 - **Clientes:** el tipo de documento sigue el catálogo SUNAT 06, y la base valida el dígito verificador del RUC. Cada cliente tiene una sola dirección principal y debe estar activa.
 - **Proyectos y contratos:** el ámbito del proyecto se registra con códigos de ubigeo INEI (departamento, provincia o distrito). Las adendas dependen de un contrato principal del mismo cliente, proyecto y moneda. Si GM contrató en consorcio, el principal registra el nombre del consorcio y el porcentaje de participación.
 
+## Facturación
+
+1. **Borrador.** Ventas (o Contabilidad) prepara la factura: cliente, dirección, proyecto, contrato, moneda, condición de pago, líneas con el servicio del catálogo y, si es al crédito, las cuotas. La respuesta incluye una vista previa con las tasas del día: valor de venta, IGV, total, detracción y neto pendiente.
+2. **Emisión.** Contabilidad emite el borrador. En una sola transacción, el sistema:
+   - asigna el siguiente número de la serie (bloqueándola, para que no se repita);
+   - toma el IGV y la detracción vigentes en la fecha de emisión;
+   - copia los datos del cliente al comprobante;
+   - registra las cuotas y la detracción (`PENDIENTE` si corresponde y `NO_APLICA` si no).
+
+   La fecha no puede ser futura ni romper el orden de la serie.
+3. **Archivos.** Después de emitir en el portal de SUNAT, se registran los enlaces https al PDF, XML y CDR.
+
+**Detracción:** procede si la operación está sujeta (por defecto, código 022) y el total en soles supera el monto mínimo (S/ 700). Se calcula en soles y se redondea a soles enteros. En dólares se usa el tipo de cambio del comprobante.
+
+**Crédito:** las cuotas deben vencer después de la emisión y sumar el neto pendiente de pago (total menos detracción), como exige la R.S. 193-2020/SUNAT.
+
+**Notas de crédito:** se elige el tipo del catálogo SUNAT 09. El cliente, la moneda y el proyecto se toman de la factura. Una nota puede modificar varias facturas indicando el importe de cada una y el sustento. Las anulaciones y devoluciones totales:
+- copian las líneas de la factura si no se indican;
+- deben cubrir todo lo pendiente;
+- requieren el permiso `comprobantes:anular`;
+- dejan sin efecto la detracción si aún no se había depositado.
+
+Un comprobante emitido no se edita: se corrige con una nota de crédito.
+
 ## Módulos de la API (v1)
 
 | Módulo | Rutas | Permisos |
@@ -112,7 +136,9 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 | Parámetros, tasas y series | `/parametros`, `/tasas`, `/tasas/vigente`, `/series` | lectura con sesión / `parametros:gestionar` |
 | Cuentas de la empresa | `/cuentas-empresa` | `cobranzas:leer` / `conciliacion:gestionar` |
 | Referencias | `/bancos`, `/monedas`, `/ubigeos` | sesión |
-| Comprobantes y detracciones (consulta) | `/comprobante`, `/detracciones` | `comprobantes:leer`, `detracciones:leer` |
+| Facturación | `/borradores`, `/borradores/{id}/emitir`, `/borradores/{id}/descartar` | `comprobantes:leer` / `comprobantes:borrador` / `comprobantes:emitir` (+ `comprobantes:anular` para anulaciones) |
+| Comprobantes | `/comprobantes`, `/comprobantes/{id}`, `/comprobantes/{id}/enlaces` | `comprobantes:leer` / `comprobantes:emitir` |
+| Detracciones (consulta) | `/detracciones` | `detracciones:leer` |
 
 Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`). Las ediciones usan `PATCH` parcial: solo cambian los campos enviados, y los obligatorios no aceptan `null`. Los maestros no se borran: se desactivan. Toda alta o cambio queda en la auditoría con los valores anteriores y nuevos.
 

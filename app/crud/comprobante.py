@@ -1,28 +1,106 @@
+"""Consultas de comprobantes emitidos (facturas 01 y notas de crédito 07).
+
+Los datos del adquirente se toman de la copia hecha al emitir; en los comprobantes
+históricos (sin copia) se usan los datos actuales del maestro de clientes.
+"""
+
+from datetime import date
 from typing import Any
 
-from sqlalchemy import Select, case, select
+from sqlalchemy import Select, case, func, select
 from sqlalchemy.orm import Session
 
 from app.models.comprobante import (
     Comprobante,
     ComprobanteConcepto,
+    ComprobanteCuota,
     TipoComprobante,
 )
-from app.models.contratante import (
-    Contratante,
-    ContratanteDireccion,
-)
+from app.models.contratante import Contratante, ContratanteDireccion
+from app.models.detraccion import Detraccion
 from app.models.notacredito import NotaCredito, NotaCreditoReferencia
 from app.models.proyecto import Proyecto
 
-# ============================================================
-# CONSULTA BASE DE COMPROBANTES
-# ============================================================
+_TIPO = case((TipoComprobante.codigo_sunat == "01", "FACTURA"), else_="NC").label(
+    "tipo_comprobante"
+)
+_RAZON_SOCIAL = func.coalesce(Comprobante.cliente_razon_social, Contratante.nombre_empresa).label(
+    "cliente_razon_social"
+)
+_NUMERO_DOCUMENTO = func.coalesce(
+    Comprobante.cliente_numero_documento, Contratante.nro_documento
+).label("cliente_numero_documento")
 
 
-def _comprobantes_relacionados(
-    db: Session, columna_relacionada: Any, condicion: Any
-) -> list[dict[str, Any]]:
+def _base_select() -> Select[Any]:
+    return (
+        select(
+            Comprobante.id_comprobante,
+            TipoComprobante.codigo_sunat,
+            _TIPO,
+            Comprobante.serie,
+            Comprobante.correlativo,
+            Comprobante.fecha_emision,
+            _RAZON_SOCIAL,
+            _NUMERO_DOCUMENTO,
+            Comprobante.valor_venta,
+            Comprobante.tasa_igv,
+            Comprobante.igv,
+            Comprobante.total,
+            Comprobante.moneda,
+        )
+        .join(
+            TipoComprobante, TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante
+        )
+        .join(Contratante, Contratante.id_contratante == Comprobante.id_contratante)
+    )
+
+
+def listar_comprobantes(
+    db: Session,
+    *,
+    tipo: str | None,
+    id_contratante: int | None,
+    id_proyecto: int | None,
+    desde: date | None,
+    hasta: date | None,
+    correlativo: int | None,
+    limite: int,
+    desplazamiento: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Más recientes primero. `hasta` es inclusive."""
+    consulta = _base_select()
+    if tipo is not None:
+        consulta = consulta.where(TipoComprobante.codigo_sunat == tipo)
+    if id_contratante is not None:
+        consulta = consulta.where(Comprobante.id_contratante == id_contratante)
+    if id_proyecto is not None:
+        consulta = consulta.where(Comprobante.id_proyecto == id_proyecto)
+    if desde is not None:
+        consulta = consulta.where(Comprobante.fecha_emision >= desde)
+    if hasta is not None:
+        consulta = consulta.where(Comprobante.fecha_emision <= hasta)
+    if correlativo is not None:
+        consulta = consulta.where(Comprobante.correlativo == correlativo)
+    total = db.scalar(select(func.count()).select_from(consulta.subquery()))
+    filas = db.execute(
+        consulta.order_by(Comprobante.fecha_emision.desc(), Comprobante.id_comprobante.desc())
+        .limit(limite)
+        .offset(desplazamiento)
+    ).mappings()
+    return [dict(f) for f in filas], int(total or 0)
+
+
+def listar_tipos_comprobante(db: Session) -> list[dict[str, Any]]:
+    consulta = select(
+        TipoComprobante.id_tipo_comprobante,
+        TipoComprobante.codigo_sunat,
+        TipoComprobante.descripcion,
+    ).order_by(TipoComprobante.codigo_sunat)
+    return [dict(f) for f in db.execute(consulta).mappings()]
+
+
+def _vinculados(db: Session, columna: Any, condicion: Any) -> list[dict[str, Any]]:
     """Comprobantes vinculados por una nota de crédito, con el importe afectado."""
     consulta = (
         select(
@@ -32,274 +110,150 @@ def _comprobantes_relacionados(
             Comprobante.fecha_emision,
             NotaCreditoReferencia.monto_afectado,
         )
-        .join(NotaCreditoReferencia, columna_relacionada == Comprobante.id_comprobante)
+        .join(NotaCreditoReferencia, columna == Comprobante.id_comprobante)
         .where(condicion)
         .order_by(Comprobante.fecha_emision, Comprobante.id_comprobante)
     )
-    return [dict(f) for f in db.execute(consulta).mappings().all()]
+    return [dict(f) for f in db.execute(consulta).mappings()]
 
 
-def _base_select() -> Select[Any]:
-    return select(
-        Comprobante.id_comprobante,
-        TipoComprobante.codigo_sunat,
-        case(
-            (
-                TipoComprobante.codigo_sunat == "01",
-                "FACTURA",
-            ),
-            else_="NC",
-        ).label("tipo_comprobante"),
-        Comprobante.serie,
-        Comprobante.correlativo,
-        Comprobante.fecha_emision,
-        Comprobante.valor_venta,
-        Comprobante.tasa_igv,
-        Comprobante.igv,
-        Comprobante.total,
-        Comprobante.moneda,
-    ).join(
-        TipoComprobante,
-        TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante,
-    )
-
-
-# ============================================================
-# LISTAR COMPROBANTES
-# ============================================================
-
-
-def listar_comprobantes(
-    db: Session,
-    tipo: str,
-    limite: int,
-    desplazamiento: int,
-) -> list[dict[str, Any]]:
-
-    consulta = (
-        _base_select()
-        .where(TipoComprobante.codigo_sunat == tipo)
-        .order_by(
-            Comprobante.fecha_emision.desc(),
-            Comprobante.id_comprobante.desc(),
-        )
-        .limit(limite)
-        .offset(desplazamiento)
-    )
-
-    return [dict(fila) for fila in db.execute(consulta).mappings().all()]
-
-
-# ============================================================
-# OBTENER COMPROBANTE COMPLETO
-# ============================================================
-
-
-def obtener_comprobante_por_id(
-    db: Session,
-    id_comprobante: int,
-) -> dict[str, Any] | None:
-
-    # ========================================================
-    # 1. CABECERA + CLIENTE + DIRECCIÓN + PROYECTO
-    # ========================================================
-
-    consulta = (
-        select(
-            Comprobante.id_comprobante,
-            TipoComprobante.codigo_sunat,
-            case(
-                (
-                    TipoComprobante.codigo_sunat == "01",
-                    "FACTURA",
-                ),
-                else_="NC",
-            ).label("tipo_comprobante"),
-            Comprobante.serie,
-            Comprobante.correlativo,
-            Comprobante.fecha_emision,
-            Comprobante.valor_venta,
-            Comprobante.tasa_igv,
-            Comprobante.igv,
-            Comprobante.total,
-            Comprobante.moneda,
-            # Cliente
-            Contratante.id_contratante,
-            Contratante.nombre_empresa,
-            Contratante.tipo_documento,
-            Contratante.nro_documento,
-            # Dirección
-            ContratanteDireccion.id_direccion,
-            ContratanteDireccion.direccion,
-            # Proyecto
-            Proyecto.id_proyecto,
-            Proyecto.nombre.label("nombre_proyecto"),
-            Proyecto.id_linea_servicio,
-        )
+def obtener_comprobante_por_id(db: Session, id_comprobante: int) -> dict[str, Any] | None:
+    fila = db.execute(
+        select(Comprobante, TipoComprobante.codigo_sunat, Contratante)
         .join(
-            TipoComprobante,
-            TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante,
+            TipoComprobante, TipoComprobante.id_tipo_comprobante == Comprobante.id_tipo_comprobante
         )
-        .join(
-            Contratante,
-            Contratante.id_contratante == Comprobante.id_contratante,
-        )
-        .outerjoin(
-            ContratanteDireccion,
-            (
-                (ContratanteDireccion.id_direccion == Comprobante.id_direccion)
-                & (ContratanteDireccion.id_contratante == Comprobante.id_contratante)
-            ),
-        )
-        .outerjoin(
-            Proyecto,
-            Proyecto.id_proyecto == Comprobante.id_proyecto,
-        )
+        .join(Contratante, Contratante.id_contratante == Comprobante.id_contratante)
         .where(Comprobante.id_comprobante == id_comprobante)
-    )
-
-    fila = db.execute(consulta).mappings().first()
-
+    ).first()
     if fila is None:
         return None
+    cp: Comprobante = fila[0]
+    codigo_sunat: str = fila[1]
+    maestro: Contratante = fila[2]
+    copia = cp.cliente_numero_documento is not None
 
-    # ========================================================
-    # 2. CLIENTE
-    # ========================================================
+    direccion_maestro = (
+        db.get(ContratanteDireccion, cp.id_direccion) if cp.id_direccion is not None else None
+    )
+    texto_direccion = cp.cliente_direccion or (
+        direccion_maestro.direccion if direccion_maestro is not None else None
+    )
+    proyecto = db.get(Proyecto, cp.id_proyecto) if cp.id_proyecto is not None else None
+    detraccion = db.scalars(
+        select(Detraccion).where(Detraccion.id_comprobante == id_comprobante)
+    ).first()
+    nota = db.get(NotaCredito, id_comprobante) if codigo_sunat == "07" else None
 
-    cliente = {
-        "id_contratante": fila["id_contratante"],
-        "nombre_empresa": fila["nombre_empresa"],
-        "tipo_documento": fila["tipo_documento"],
-        "nro_documento": fila["nro_documento"],
-    }
-
-    # ========================================================
-    # 3. DIRECCIÓN
-    # ========================================================
-
-    direccion = None
-
-    if fila["id_direccion"] is not None:
-        direccion = {
-            "id_direccion": fila["id_direccion"],
-            "direccion": fila["direccion"],
-        }
-
-    # ========================================================
-    # 4. PROYECTO
-    # ========================================================
-
-    proyecto = None
-
-    if fila["id_proyecto"] is not None:
-        proyecto = {
-            "id_proyecto": fila["id_proyecto"],
-            "nombre": fila["nombre_proyecto"],
-            "id_linea_servicio": fila["id_linea_servicio"],
-        }
-
-    # ========================================================
-    # 5. CONCEPTOS
-    # ========================================================
-
-    conceptos_consulta = (
-        select(
-            ComprobanteConcepto.id_comprobante_concepto,
-            ComprobanteConcepto.orden_detalle,
-            ComprobanteConcepto.clasificacion_servicio,
-            ComprobanteConcepto.id_tipo_entregable,
-            ComprobanteConcepto.descripcion,
-            ComprobanteConcepto.cantidad,
-            ComprobanteConcepto.unidad_medida,
-            ComprobanteConcepto.valor_unitario,
-            ComprobanteConcepto.importe,
-        )
+    conceptos = db.scalars(
+        select(ComprobanteConcepto)
         .where(ComprobanteConcepto.id_comprobante == id_comprobante)
-        .order_by(
-            ComprobanteConcepto.orden_detalle,
-            ComprobanteConcepto.id_comprobante_concepto,
-        )
-    )
-
-    conceptos = [dict(concepto) for concepto in db.execute(conceptos_consulta).mappings().all()]
-
-    # ========================================================
-    # 6. NOTAS DE CRÉDITO
-    #    - Si es NC: su cabecera y las facturas que modifica.
-    #    - Si es factura: las NC que la modifican.
-    # ========================================================
-
-    nota_fila = (
-        db.execute(
-            select(
-                NotaCredito.tipo_afectacion,
-                NotaCredito.afecta_saldo,
-                NotaCredito.motivo,
-                NotaCredito.sustento_multiple,
-            ).where(NotaCredito.id_comprobante_nc == id_comprobante)
-        )
-        .mappings()
-        .first()
-    )
-
-    nota_credito = None
-    if nota_fila is not None:
-        facturas = _comprobantes_relacionados(
-            db,
-            NotaCreditoReferencia.id_comprobante_factura,
-            NotaCreditoReferencia.id_comprobante_nc == id_comprobante,
-        )
-        nota_credito = {**dict(nota_fila), "facturas": facturas}
-
-    notas_credito = (
-        _comprobantes_relacionados(
-            db,
-            NotaCreditoReferencia.id_comprobante_nc,
-            NotaCreditoReferencia.id_comprobante_factura == id_comprobante,
-        )
-        if fila["codigo_sunat"] == "01"
-        else []
-    )
-
-    # ========================================================
-    # 8. RESPUESTA
-    # ========================================================
+        .order_by(ComprobanteConcepto.orden_detalle, ComprobanteConcepto.id_comprobante_concepto)
+    ).all()
+    cuotas = db.scalars(
+        select(ComprobanteCuota)
+        .where(ComprobanteCuota.id_comprobante == id_comprobante)
+        .order_by(ComprobanteCuota.numero)
+    ).all()
 
     return {
-        "id_comprobante": fila["id_comprobante"],
-        "codigo_sunat": fila["codigo_sunat"],
-        "tipo_comprobante": fila["tipo_comprobante"],
-        "serie": fila["serie"],
-        "correlativo": fila["correlativo"],
-        "fecha_emision": fila["fecha_emision"],
-        "valor_venta": fila["valor_venta"],
-        "tasa_igv": fila["tasa_igv"],
-        "igv": fila["igv"],
-        "total": fila["total"],
-        "moneda": fila["moneda"],
-        "cliente": cliente,
-        "direccion": direccion,
-        "proyecto": proyecto,
-        "conceptos": conceptos,
-        "nota_credito": nota_credito,
-        "notas_credito": notas_credito,
+        "id_comprobante": cp.id_comprobante,
+        "codigo_sunat": codigo_sunat,
+        "tipo_comprobante": "FACTURA" if codigo_sunat == "01" else "NC",
+        "serie": cp.serie,
+        "correlativo": cp.correlativo,
+        "fecha_emision": cp.fecha_emision,
+        "cliente_razon_social": cp.cliente_razon_social or maestro.nombre_empresa,
+        "cliente_numero_documento": cp.cliente_numero_documento or maestro.nro_documento,
+        "valor_venta": cp.valor_venta,
+        "tasa_igv": cp.tasa_igv,
+        "igv": cp.igv,
+        "total": cp.total,
+        "moneda": cp.moneda,
+        "tipo_operacion": cp.tipo_operacion,
+        "tipo_cambio": cp.tipo_cambio,
+        "condicion_pago": cp.condicion_pago,
+        "observacion": cp.observacion,
+        "emitido_en": cp.emitido_en,
+        "cliente": {
+            "id_contratante": maestro.id_contratante,
+            "nombre_empresa": cp.cliente_razon_social if copia else maestro.nombre_empresa,
+            "tipo_documento": cp.cliente_tipo_documento if copia else maestro.tipo_documento,
+            "nro_documento": cp.cliente_numero_documento if copia else maestro.nro_documento,
+            "fuente": "EMISION" if copia else "MAESTRO",
+        },
+        "direccion": (
+            {"id_direccion": cp.id_direccion, "direccion": texto_direccion}
+            if texto_direccion is not None
+            else None
+        ),
+        "proyecto": (
+            {
+                "id_proyecto": proyecto.id_proyecto,
+                "nombre": proyecto.nombre,
+                "id_linea_servicio": proyecto.id_linea_servicio,
+            }
+            if proyecto is not None
+            else None
+        ),
+        "id_contrato": cp.id_contrato_proyecto,
+        "conceptos": [
+            {
+                "id_comprobante_concepto": c.id_comprobante_concepto,
+                "orden_detalle": c.orden_detalle,
+                "clasificacion_servicio": c.clasificacion_servicio,
+                "id_tipo_entregable": c.id_tipo_entregable,
+                "descripcion": c.descripcion,
+                "cantidad": c.cantidad,
+                "unidad_medida": c.unidad_medida,
+                "valor_unitario": c.valor_unitario,
+                "importe": c.importe,
+            }
+            for c in conceptos
+        ],
+        "cuotas": [
+            {"numero": c.numero, "vencimiento": c.vencimiento, "monto": c.monto} for c in cuotas
+        ],
+        "detraccion": (
+            {
+                "estado": detraccion.estado,
+                "codigo_bien_servicio": detraccion.codigo_bien_servicio,
+                "porcentaje": detraccion.porcentaje_detraccion,
+                "monto": detraccion.monto_detraccion,
+                "numero_constancia": detraccion.numero_constancia,
+                "fecha": detraccion.fecha_detraccion,
+            }
+            if detraccion is not None
+            else None
+        ),
+        "enlaces": {
+            "pdf": cp.hipervinculo_pdf,
+            "xml": cp.hipervinculo_xml,
+            "cdr": cp.hipervinculo_cdr,
+        },
+        "nota_credito": (
+            {
+                "codigo_tipo_nota": nota.codigo_tipo_nota,
+                "tipo_afectacion": nota.tipo_afectacion,
+                "afecta_saldo": nota.afecta_saldo,
+                "motivo": nota.motivo,
+                "sustento_multiple": nota.sustento_multiple,
+                "facturas": _vinculados(
+                    db,
+                    NotaCreditoReferencia.id_comprobante_factura,
+                    NotaCreditoReferencia.id_comprobante_nc == id_comprobante,
+                ),
+            }
+            if nota is not None
+            else None
+        ),
+        "notas_credito": (
+            _vinculados(
+                db,
+                NotaCreditoReferencia.id_comprobante_nc,
+                NotaCreditoReferencia.id_comprobante_factura == id_comprobante,
+            )
+            if codigo_sunat == "01"
+            else []
+        ),
     }
-
-
-# ============================================================
-# LISTAR TIPOS DE COMPROBANTE
-# ============================================================
-
-
-def listar_tipos_comprobante(
-    db: Session,
-) -> list[dict[str, Any]]:
-
-    consulta = select(
-        TipoComprobante.id_tipo_comprobante,
-        TipoComprobante.codigo_sunat,
-        TipoComprobante.descripcion,
-    ).order_by(TipoComprobante.codigo_sunat)
-
-    return [dict(fila) for fila in db.execute(consulta).mappings().all()]

@@ -68,6 +68,7 @@ class Contrato(Base):
     fecha_inicio: Mapped[date | None] = mapped_column("FechaInicio", Date)
     fecha_fin: Mapped[date | None] = mapped_column("FechaFin", Date)
     importe_total: Mapped[Decimal | None] = mapped_column("ImporteTotal", Numeric(18, 2))
+    variacion_importe: Mapped[Decimal | None] = mapped_column("VariacionImporte", Numeric(18, 2))
     moneda: Mapped[str] = mapped_column("Moneda", CHAR(3))
     nombre_consorcio: Mapped[str | None] = mapped_column("NombreConsorcio", String(200))
     porcentaje_participacion: Mapped[Decimal | None] = mapped_column(

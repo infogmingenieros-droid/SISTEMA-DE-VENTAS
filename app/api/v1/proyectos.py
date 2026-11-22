@@ -77,6 +77,8 @@ def _contrato(nodo: servicio.NodoContrato) -> ContratoSalida:
         fecha_inicio=c.fecha_inicio,
         fecha_fin=c.fecha_fin,
         importe_total=c.importe_total,
+        variacion_importe=c.variacion_importe,
+        importe_vigente=nodo.importe_vigente,
         moneda=c.moneda,
         nombre_consorcio=c.nombre_consorcio,
         porcentaje_participacion=c.porcentaje_participacion,

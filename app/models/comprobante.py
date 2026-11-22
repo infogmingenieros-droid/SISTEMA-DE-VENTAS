@@ -4,10 +4,20 @@ Mapeo parcial de tablas heredadas para consulta. Las altas de comprobantes llega
 fase de facturación (servicios con transacción, numeración y auditoría).
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CHAR, Computed, Date, ForeignKey, Integer, Numeric, SmallInteger, String
+from sqlalchemy import (
+    CHAR,
+    Computed,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -52,10 +62,24 @@ class Comprobante(Base):
         ForeignKey("tiposcomprobante.IdTipoComprobante"),
     )
 
+    id_empresa_emisora: Mapped[int | None] = mapped_column(
+        "IdEmpresaEmisora",
+        Integer,
+        nullable=True,
+    )
+
     id_contratante: Mapped[int] = mapped_column(
         "IdContratante",
         ForeignKey("contratantes.IdContratante"),
     )
+
+    # Copia de los datos del adquirente al emitir (NULL en el histórico).
+    cliente_tipo_documento: Mapped[str | None] = mapped_column("ClienteTipoDocumento", CHAR(1))
+    cliente_numero_documento: Mapped[str | None] = mapped_column(
+        "ClienteNumeroDocumento", String(20)
+    )
+    cliente_razon_social: Mapped[str | None] = mapped_column("ClienteRazonSocial", String(200))
+    cliente_direccion: Mapped[str | None] = mapped_column("ClienteDireccion", String(300))
 
     id_direccion: Mapped[int | None] = mapped_column(
         "IdDireccion",
@@ -128,6 +152,28 @@ class Comprobante(Base):
         "Moneda",
         CHAR(3),
     )
+
+    tipo_cambio: Mapped[Decimal | None] = mapped_column("TipoCambio", Numeric(10, 4))
+    condicion_pago: Mapped[str | None] = mapped_column("CondicionPago", String(10))
+    observacion: Mapped[str | None] = mapped_column("Observacion", String(1000))
+    hipervinculo_pdf: Mapped[str | None] = mapped_column("HipervinculoComprobante", String(1000))
+    hipervinculo_xml: Mapped[str | None] = mapped_column("HipervinculoXml", String(1000))
+    hipervinculo_cdr: Mapped[str | None] = mapped_column("HipervinculoCdr", String(1000))
+    emitido_por: Mapped[int | None] = mapped_column(
+        "EmitidoPor", ForeignKey("iam_usuario.IdUsuario")
+    )
+    emitido_en: Mapped[datetime | None] = mapped_column("EmitidoEn", DateTime())
+
+
+class ComprobanteCuota(Base):
+    __tablename__ = "comprobante_cuota"
+
+    id_comprobante: Mapped[int] = mapped_column(
+        "IdComprobante", ForeignKey("comprobantespago.IdComprobante"), primary_key=True
+    )
+    numero: Mapped[int] = mapped_column("NumeroCuota", SmallInteger, primary_key=True)
+    vencimiento: Mapped[date] = mapped_column("FechaVencimiento", Date)
+    monto: Mapped[Decimal] = mapped_column("Monto", Numeric(18, 2))
 
 
 # CONCEPTOS DEL COMPROBANTE

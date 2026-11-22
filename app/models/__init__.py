@@ -2,6 +2,7 @@
 
 from app.models import (
     auditoria,
+    borrador,
     catalogo,
     comprobante,
     contratante,
@@ -17,6 +18,7 @@ from app.models import (
 
 __all__ = [
     "auditoria",
+    "borrador",
     "catalogo",
     "comprobante",
     "contratante",

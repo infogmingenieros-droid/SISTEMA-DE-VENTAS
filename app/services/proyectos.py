@@ -12,6 +12,7 @@ Reglas:
 """
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -54,6 +55,20 @@ class NodoContrato:
     contrato: Contrato
     documentos: list[ContratoDocumento]
     modificaciones: list["NodoContrato"] = field(default_factory=list)
+
+    @property
+    def importe_vigente(self) -> Decimal | None:
+        """Principal: monto original más las variaciones de sus adendas activas."""
+        if self.contrato.tipo_contrato != "PRINCIPAL" or self.contrato.importe_total is None:
+            return None
+        return self.contrato.importe_total + sum(
+            (
+                m.contrato.variacion_importe
+                for m in self.modificaciones
+                if m.contrato.estado == "A" and m.contrato.variacion_importe is not None
+            ),
+            Decimal("0"),
+        )
 
 
 @dataclass(frozen=True)
@@ -395,6 +410,7 @@ def _foto_contrato(contrato: Contrato) -> dict[str, Any]:
         "fecha_inicio",
         "fecha_fin",
         "importe_total",
+        "variacion_importe",
         "moneda",
         "nombre_consorcio",
         "porcentaje_participacion",
@@ -430,6 +446,37 @@ def _validar_fechas(inicio: Any, fin: Any, suscripcion: Any) -> None:
         raise ReglaNegocio(
             "La fecha de suscripción no puede ser posterior a la de fin.",
             codigo="FECHAS_INVALIDAS",
+        )
+
+
+def _validar_importes(tipo: str, importe_total: object, variacion: object) -> None:
+    if tipo == "PRINCIPAL" and variacion is not None:
+        raise ReglaNegocio(
+            "Un contrato principal registra su importe total, no una variación.",
+            codigo="VARIACION_EN_PRINCIPAL",
+        )
+    if tipo != "PRINCIPAL" and importe_total is not None:
+        raise ReglaNegocio(
+            "Una adenda o modificatoria registra la variación del monto (positiva o negativa), "
+            "no un importe total.",
+            codigo="IMPORTE_EN_ADENDA",
+        )
+
+
+def _validar_monto_vigente(db: Session, id_principal: int) -> None:
+    """Las reducciones no pueden dejar el contrato con un monto vigente negativo."""
+    principal = db.get(Contrato, id_principal)
+    if principal is None or principal.importe_total is None:
+        return
+    variaciones = db.scalar(
+        select(func.coalesce(func.sum(Contrato.variacion_importe), 0)).where(
+            Contrato.id_contrato_padre == id_principal, Contrato.estado == "A"
+        )
+    )
+    if principal.importe_total + Decimal(variaciones or 0) < 0:
+        raise ReglaNegocio(
+            "Las reducciones dejarían el contrato con un monto vigente negativo.",
+            codigo="MONTO_VIGENTE_NEGATIVO",
         )
 
 
@@ -482,6 +529,7 @@ def crear_contrato(db: Session, actor: Actor, id_proyecto: int, datos: dict[str,
                 codigo="MONEDA_DISTINTA",
             )
     _validar_consorcio(tipo, datos.get("nombre_consorcio"), datos.get("porcentaje_participacion"))
+    _validar_importes(tipo, datos.get("importe_total"), datos.get("variacion_importe"))
     _validar_fechas(
         datos.get("fecha_inicio"), datos.get("fecha_fin"), datos.get("fecha_suscripcion")
     )
@@ -499,6 +547,7 @@ def crear_contrato(db: Session, actor: Actor, id_proyecto: int, datos: dict[str,
         fecha_inicio=datos.get("fecha_inicio"),
         fecha_fin=datos.get("fecha_fin"),
         importe_total=datos.get("importe_total"),
+        variacion_importe=datos.get("variacion_importe"),
         moneda=datos["moneda"],
         nombre_consorcio=datos.get("nombre_consorcio"),
         porcentaje_participacion=datos.get("porcentaje_participacion"),
@@ -507,6 +556,8 @@ def crear_contrato(db: Session, actor: Actor, id_proyecto: int, datos: dict[str,
     )
     db.add(contrato)
     db.flush()
+    if padre_id is not None:
+        _validar_monto_vigente(db, padre_id)
     registrar(
         db,
         actor,
@@ -567,7 +618,14 @@ def actualizar_contrato(
             excepto=id_contrato,
         )
 
+    _validar_importes(
+        contrato.tipo_contrato,
+        cambios.get("importe_total", contrato.importe_total),
+        cambios.get("variacion_importe", contrato.variacion_importe),
+    )
     antes, despues = aplicar_cambios(contrato, cambios)
+    db.flush()
+    _validar_monto_vigente(db, contrato.id_contrato_padre or contrato.id_contrato)
     if despues:
         registrar(
             db,

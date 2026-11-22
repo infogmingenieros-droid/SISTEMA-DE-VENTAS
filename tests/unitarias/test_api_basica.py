@@ -43,11 +43,11 @@ def test_raiz() -> None:
 @pytest.mark.parametrize(
     ("ruta", "parametros", "campo"),
     [
-        ("/api/v1/comprobante/no-es-un-numero", {}, "path.id_comprobante"),
-        ("/api/v1/comprobante/0", {}, "path.id_comprobante"),
-        ("/api/v1/comprobante", {"limite": 101}, "query.limite"),
-        ("/api/v1/comprobante", {"desplazamiento": -1}, "query.desplazamiento"),
-        ("/api/v1/comprobante", {"tipo": "99"}, "query.tipo"),
+        ("/api/v1/comprobantes/no-es-un-numero", {}, "path.id_comprobante"),
+        ("/api/v1/comprobantes/0", {}, "path.id_comprobante"),
+        ("/api/v1/comprobantes", {"limite": 101}, "query.limite"),
+        ("/api/v1/comprobantes", {"desplazamiento": -1}, "query.desplazamiento"),
+        ("/api/v1/comprobantes", {"tipo": "99"}, "query.tipo"),
         ("/api/v1/clientes/0", {}, "path.id_contratante"),
     ],
 )
@@ -67,8 +67,8 @@ def test_validacion_de_entrada_con_formato_estandar(
 @pytest.mark.parametrize(
     "ruta",
     [
-        "/api/v1/comprobante",
-        "/api/v1/comprobante/0",
+        "/api/v1/comprobantes",
+        "/api/v1/comprobantes/0",
         "/api/v1/clientes",
         "/api/v1/detracciones",
         "/api/v1/usuarios",
