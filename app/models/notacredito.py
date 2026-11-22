@@ -17,6 +17,12 @@ class NotaCredito(Base):
         primary_key=True,
     )
 
+    codigo_tipo_nota: Mapped[str | None] = mapped_column(
+        "CodigoTipoNota",
+        String(2),
+        nullable=True,
+    )
+
     tipo_afectacion: Mapped[str] = mapped_column(
         "TipoAfectacion",
         String(20),

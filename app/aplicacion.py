@@ -7,9 +7,10 @@ from app.api import salud
 from app.api.v1 import (
     auditoria,
     autenticacion,
+    borradores,
     catalogo,
     clientes,
-    comprobante,
+    comprobantes,
     detraccion,
     parametros,
     proyectos,
@@ -79,6 +80,7 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.include_router(parametros.router, prefix="/api/v1")
     app.include_router(tesoreria.router, prefix="/api/v1")
     app.include_router(referencias.router, prefix="/api/v1")
-    app.include_router(comprobante.router, prefix="/api/v1")
+    app.include_router(borradores.router, prefix="/api/v1")
+    app.include_router(comprobantes.router, prefix="/api/v1")
     app.include_router(detraccion.router, prefix="/api/v1")
     return app

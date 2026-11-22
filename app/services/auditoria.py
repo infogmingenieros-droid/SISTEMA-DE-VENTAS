@@ -34,6 +34,8 @@ class Accion(StrEnum):
     ASIGNAR_PERMISOS = "ASIGNAR_PERMISOS"
     ASOCIAR = "ASOCIAR"
     DESASOCIAR = "DESASOCIAR"
+    EMITIR = "EMITIR"
+    DESCARTAR = "DESCARTAR"
 
 
 class Entidad(StrEnum):
@@ -50,6 +52,9 @@ class Entidad(StrEnum):
     TASA = "tasa"
     SERIE = "serie"
     CUENTA_EMPRESA = "cuenta_empresa"
+    BORRADOR = "borrador"
+    COMPROBANTE = "comprobante"
+    DETRACCION = "detraccion"
 
 
 @dataclass(frozen=True)

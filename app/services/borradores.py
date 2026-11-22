@@ -1,0 +1,633 @@
+"""Borradores de facturas y notas de crédito.
+
+Un borrador se prepara (Ventas, Contabilidad) y se emite (Contabilidad). Mientras está
+en BORRADOR se puede reemplazar o descartar; emitido o descartado ya no cambia.
+
+Al guardar se valida el contenido (cliente, dirección, proyecto, contrato, catálogo,
+facturas que modifica una nota) para detectar errores temprano; la emisión vuelve a
+validar todo con la fecha de emisión y asigna el número.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.core.errores import ErrorAplicacion, NoEncontrado, ReglaNegocio
+from app.core.tiempo import ahora_utc, hoy_peru
+from app.dominio.facturacion import (
+    ANULAN_TOTALMENTE,
+    Detraccion,
+    Linea,
+    TipoNotaCredito,
+    Totales,
+    calcular_detraccion,
+    calcular_totales,
+    neto_pendiente,
+)
+from app.models.borrador import (
+    BorradorConceptoDB,
+    BorradorCuotaDB,
+    BorradorDB,
+    BorradorReferenciaDB,
+)
+from app.models.catalogo import TipoEntregableDB
+from app.models.comprobante import Comprobante, ComprobanteConcepto, TipoComprobante
+from app.models.contratante import Contratante, ContratanteDireccion
+from app.models.notacredito import NotaCredito, NotaCreditoReferencia
+from app.models.parametros import ParametroDB
+from app.models.proyecto import Contrato, ProyectoContratante
+from app.schemas.borrador import ConceptoEntrada, FacturaBorrador, NotaCreditoBorrador
+from app.schemas.comprobante import numero_comprobante
+from app.services import parametros as tasas
+from app.services.auditoria import Accion, Actor, Entidad, registrar
+
+FACTURA = "01"
+NOTA_CREDITO = "07"
+CODIGO_IGV = "1000"
+PARAMETRO_MINIMO_DETRACCION = "DETRACCION_MONTO_MINIMO"
+
+
+# ----------------------------------------------------------------------------- lectura
+
+
+@dataclass(frozen=True)
+class FacturaReferida:
+    id_factura: int
+    numero: str
+    total: Decimal
+    monto_afectado: Decimal | None
+
+
+@dataclass(frozen=True)
+class Calculado:
+    fecha: date
+    totales: Totales
+    codigo_detraccion: str | None
+    detraccion: Detraccion | None
+    neto: Decimal | None
+
+
+@dataclass(frozen=True)
+class DetalleBorrador:
+    borrador: BorradorDB
+    tipo: str  # FACTURA | NOTA_CREDITO
+    cliente: Contratante
+    conceptos: list[BorradorConceptoDB]
+    cuotas: list[BorradorCuotaDB]
+    facturas: list[FacturaReferida]
+    calculo: Calculado | None
+
+
+def codigo_de_tipo(db: Session, id_tipo: int) -> str:
+    return str(
+        db.scalar(
+            select(TipoComprobante.codigo_sunat).where(
+                TipoComprobante.id_tipo_comprobante == id_tipo
+            )
+        )
+    )
+
+
+def id_de_tipo(db: Session, codigo: str) -> int:
+    return int(
+        db.scalars(
+            select(TipoComprobante.id_tipo_comprobante).where(
+                TipoComprobante.codigo_sunat == codigo
+            )
+        ).one()
+    )
+
+
+def obtener_borrador(db: Session, id_borrador: int, *, bloquear: bool = False) -> BorradorDB:
+    borrador = db.get(BorradorDB, id_borrador, with_for_update=bloquear)
+    if borrador is None:
+        raise NoEncontrado("Borrador no encontrado.")
+    return borrador
+
+
+def conceptos_de(db: Session, id_borrador: int) -> list[BorradorConceptoDB]:
+    return list(
+        db.scalars(
+            select(BorradorConceptoDB)
+            .where(BorradorConceptoDB.id_borrador == id_borrador)
+            .order_by(BorradorConceptoDB.orden)
+        ).all()
+    )
+
+
+def cuotas_de(db: Session, id_borrador: int) -> list[BorradorCuotaDB]:
+    return list(
+        db.scalars(
+            select(BorradorCuotaDB)
+            .where(BorradorCuotaDB.id_borrador == id_borrador)
+            .order_by(BorradorCuotaDB.numero)
+        ).all()
+    )
+
+
+def referencias_de(db: Session, id_borrador: int) -> list[BorradorReferenciaDB]:
+    return list(
+        db.scalars(
+            select(BorradorReferenciaDB)
+            .where(BorradorReferenciaDB.id_borrador == id_borrador)
+            .order_by(BorradorReferenciaDB.id_factura)
+        ).all()
+    )
+
+
+def _facturas_referidas(
+    db: Session, referencias: list[BorradorReferenciaDB]
+) -> list[FacturaReferida]:
+    resultado = []
+    for referencia in referencias:
+        factura = db.get(Comprobante, referencia.id_factura)
+        if factura is None:  # pragma: no cover - la FK lo impide
+            continue
+        resultado.append(
+            FacturaReferida(
+                id_factura=factura.id_comprobante,
+                numero=numero_comprobante(factura.serie, factura.correlativo),
+                total=factura.total or Decimal("0"),
+                monto_afectado=referencia.monto_afectado,
+            )
+        )
+    return resultado
+
+
+def monto_minimo_detraccion(db: Session) -> Decimal:
+    parametro = db.get(ParametroDB, PARAMETRO_MINIMO_DETRACCION)
+    if parametro is None:  # pragma: no cover - lo siembra la migración 006
+        raise ReglaNegocio("Falta el parámetro del monto mínimo de detracción.")
+    return parametro.valor
+
+
+def calcular(
+    db: Session, borrador: BorradorDB, conceptos: list[BorradorConceptoDB], fecha: date
+) -> Calculado:
+    """Totales, detracción y neto con las tasas vigentes en `fecha`. Lanza si falta una tasa."""
+    tasa_igv = tasas.tasa_vigente(db, tributo="IGV", codigo=CODIGO_IGV, fecha=fecha).porcentaje
+    totales = calcular_totales(
+        [Linea(cantidad=c.cantidad, valor_unitario=c.valor_unitario) for c in conceptos], tasa_igv
+    )
+    if codigo_de_tipo(db, borrador.id_tipo_comprobante) != FACTURA:
+        return Calculado(
+            fecha=fecha, totales=totales, codigo_detraccion=None, detraccion=None, neto=None
+        )
+
+    porcentaje = None
+    if borrador.codigo_detraccion:
+        try:
+            porcentaje = tasas.tasa_vigente(
+                db, tributo="DETRACCION", codigo=borrador.codigo_detraccion, fecha=fecha
+            ).porcentaje
+        except NoEncontrado:
+            porcentaje = None
+    detraccion = calcular_detraccion(
+        total=totales.total,
+        moneda=borrador.moneda,
+        tipo_cambio=borrador.tipo_cambio,
+        sujeta=borrador.codigo_detraccion is not None,
+        porcentaje=porcentaje,
+        monto_minimo_soles=monto_minimo_detraccion(db),
+    )
+    return Calculado(
+        fecha=fecha,
+        totales=totales,
+        codigo_detraccion=borrador.codigo_detraccion if detraccion.aplica else None,
+        detraccion=detraccion,
+        neto=neto_pendiente(totales.total, detraccion),
+    )
+
+
+def detalle(db: Session, id_borrador: int) -> DetalleBorrador:
+    borrador = obtener_borrador(db, id_borrador)
+    conceptos = conceptos_de(db, id_borrador)
+    try:
+        calculo: Calculado | None = (
+            calcular(db, borrador, conceptos, hoy_peru()) if conceptos else None
+        )
+    except ErrorAplicacion:
+        calculo = None
+    cliente = db.get(Contratante, borrador.id_contratante)
+    if cliente is None:  # pragma: no cover - la FK lo impide
+        raise NoEncontrado("Cliente no encontrado.")
+    return DetalleBorrador(
+        borrador=borrador,
+        tipo="FACTURA"
+        if codigo_de_tipo(db, borrador.id_tipo_comprobante) == FACTURA
+        else "NOTA_CREDITO",
+        cliente=cliente,
+        conceptos=conceptos,
+        cuotas=cuotas_de(db, id_borrador),
+        facturas=_facturas_referidas(db, referencias_de(db, id_borrador)),
+        calculo=calculo,
+    )
+
+
+def listar(
+    db: Session,
+    *,
+    estado: str | None,
+    tipo: str | None,
+    id_contratante: int | None,
+    limite: int,
+    desplazamiento: int,
+) -> tuple[list[DetalleBorrador], int]:
+    consulta = select(BorradorDB)
+    if estado:
+        consulta = consulta.where(BorradorDB.estado == estado)
+    if tipo:
+        consulta = consulta.where(
+            BorradorDB.id_tipo_comprobante
+            == id_de_tipo(db, FACTURA if tipo == "FACTURA" else NOTA_CREDITO)
+        )
+    if id_contratante is not None:
+        consulta = consulta.where(BorradorDB.id_contratante == id_contratante)
+    total = db.scalar(select(func.count()).select_from(consulta.subquery()))
+    ids = db.scalars(
+        consulta.with_only_columns(BorradorDB.id_borrador)
+        .order_by(BorradorDB.id_borrador.desc())
+        .limit(limite)
+        .offset(desplazamiento)
+    ).all()
+    return [detalle(db, i) for i in ids], int(total or 0)
+
+
+# ----------------------------------------------------------------------------- validaciones
+
+
+def validar_cliente(db: Session, id_cliente: int) -> Contratante:
+    cliente = db.get(Contratante, id_cliente)
+    if cliente is None:
+        raise ReglaNegocio("El cliente no existe.", codigo="CLIENTE_INEXISTENTE")
+    if not cliente.activo:
+        raise ReglaNegocio(
+            "El cliente está inactivo: no se le emiten comprobantes.", codigo="CLIENTE_INACTIVO"
+        )
+    return cliente
+
+
+def validar_direccion(
+    db: Session, id_cliente: int, id_direccion: int | None
+) -> ContratanteDireccion | None:
+    if id_direccion is None:
+        return None
+    direccion = db.get(ContratanteDireccion, id_direccion)
+    if direccion is None or direccion.id_contratante != id_cliente:
+        raise ReglaNegocio("La dirección no pertenece al cliente.", codigo="DIRECCION_AJENA")
+    if not direccion.activa:
+        raise ReglaNegocio("La dirección está inactiva.", codigo="DIRECCION_INACTIVA")
+    return direccion
+
+
+def validar_proyecto(db: Session, id_cliente: int, id_proyecto: int | None) -> None:
+    if id_proyecto is None:
+        return
+    relacion = db.scalar(
+        select(ProyectoContratante.id_proyecto_contratante).where(
+            ProyectoContratante.id_contratante == id_cliente,
+            ProyectoContratante.id_proyecto == id_proyecto,
+        )
+    )
+    if relacion is None:
+        raise ReglaNegocio(
+            "El proyecto no está asociado al cliente.", codigo="PROYECTO_NO_ASOCIADO"
+        )
+
+
+def validar_contrato(
+    db: Session, id_cliente: int, id_proyecto: int | None, id_contrato: int | None
+) -> None:
+    if id_contrato is None:
+        return
+    contrato = db.get(Contrato, id_contrato)
+    if (
+        contrato is None
+        or contrato.id_contratante != id_cliente
+        or contrato.id_proyecto != id_proyecto
+    ):
+        raise ReglaNegocio(
+            "El contrato no corresponde al cliente y proyecto del comprobante.",
+            codigo="CONTRATO_AJENO",
+        )
+    if contrato.estado != "A":
+        raise ReglaNegocio("El contrato está inactivo.", codigo="CONTRATO_INACTIVO")
+
+
+def validar_conceptos(db: Session, conceptos: Sequence[Any], *, exigir_entregable: bool) -> None:
+    for concepto in conceptos:
+        if concepto.id_tipo_entregable is None:
+            if exigir_entregable:
+                raise ReglaNegocio(
+                    "Cada línea de una factura debe indicar el servicio del catálogo "
+                    "(tipo de entregable).",
+                    codigo="ENTREGABLE_REQUERIDO",
+                )
+            continue
+        entregable = db.get(TipoEntregableDB, concepto.id_tipo_entregable)
+        if entregable is None or not entregable.activo:
+            raise ReglaNegocio(
+                f"El tipo de entregable {concepto.id_tipo_entregable} no existe o está inactivo.",
+                codigo="ENTREGABLE_INVALIDO",
+            )
+
+
+def validar_moneda(moneda: str, tipo_cambio: Decimal | None) -> None:
+    if moneda != "PEN" and tipo_cambio is None:
+        raise ReglaNegocio(
+            "Un comprobante en dólares requiere el tipo de cambio.", codigo="TIPO_CAMBIO_REQUERIDO"
+        )
+    if moneda == "PEN" and tipo_cambio is not None:
+        raise ReglaNegocio(
+            "Un comprobante en soles no lleva tipo de cambio.", codigo="TIPO_CAMBIO_INNECESARIO"
+        )
+
+
+def credito_disponible(db: Session, id_factura: int, *, excepto_nc: int | None = None) -> Decimal:
+    """Total de la factura menos lo ya afectado por notas de crédito emitidas."""
+    factura = db.get(Comprobante, id_factura)
+    total = factura.total if factura is not None and factura.total is not None else Decimal("0")
+    consulta = select(func.coalesce(func.sum(NotaCreditoReferencia.monto_afectado), 0)).where(
+        NotaCreditoReferencia.id_comprobante_factura == id_factura
+    )
+    if excepto_nc is not None:
+        consulta = consulta.where(NotaCreditoReferencia.id_comprobante_nc != excepto_nc)
+    return total - Decimal(db.scalar(consulta) or 0)
+
+
+def esta_anulada(db: Session, id_factura: int) -> bool:
+    consulta = (
+        select(func.count())
+        .select_from(NotaCreditoReferencia)
+        .join(NotaCredito, NotaCredito.id_comprobante_nc == NotaCreditoReferencia.id_comprobante_nc)
+        .where(
+            NotaCreditoReferencia.id_comprobante_factura == id_factura,
+            NotaCredito.tipo_afectacion == "ANULACION",
+        )
+    )
+    return bool(db.scalar(consulta))
+
+
+def facturas_de_la_nota(db: Session, datos: NotaCreditoBorrador) -> list[Comprobante]:
+    """Valida las facturas que modificará una nota y las devuelve en orden."""
+    ids = [f.id_factura for f in datos.facturas]
+    if len(set(ids)) != len(ids):
+        raise ReglaNegocio("Una factura figura más de una vez.", codigo="FACTURA_REPETIDA")
+    facturas: list[Comprobante] = []
+    for id_factura in ids:
+        factura = db.get(Comprobante, id_factura)
+        if factura is None or codigo_de_tipo(db, factura.id_tipo_comprobante) != FACTURA:
+            raise ReglaNegocio(
+                f"El comprobante {id_factura} no es una factura emitida.",
+                codigo="FACTURA_INEXISTENTE",
+            )
+        if esta_anulada(db, id_factura):
+            raise ReglaNegocio(
+                f"La factura {numero_comprobante(factura.serie, factura.correlativo)} ya está "
+                "anulada.",
+                codigo="FACTURA_ANULADA",
+            )
+        facturas.append(factura)
+    primera = facturas[0]
+    for factura in facturas[1:]:
+        if factura.id_contratante != primera.id_contratante or factura.moneda != primera.moneda:
+            raise ReglaNegocio(
+                "Todas las facturas de una nota deben ser del mismo cliente y moneda.",
+                codigo="FACTURAS_INCOMPATIBLES",
+            )
+    if len(facturas) > 1:
+        if datos.codigo_tipo_nota in ANULAN_TOTALMENTE:
+            raise ReglaNegocio(
+                "Una anulación o devolución total modifica una sola factura.",
+                codigo="ANULACION_MULTIPLE",
+            )
+        if not datos.sustento_multiple:
+            raise ReglaNegocio(
+                "Si la nota modifica varias facturas, indique el sustento (exigencia SUNAT).",
+                codigo="SUSTENTO_REQUERIDO",
+            )
+        if any(f.monto_afectado is None for f in datos.facturas):
+            raise ReglaNegocio(
+                "Con varias facturas, indique el importe afectado en cada una.",
+                codigo="MONTO_AFECTADO_REQUERIDO",
+            )
+    return facturas
+
+
+# ----------------------------------------------------------------------------- escritura
+
+
+def _escribir_detalle(
+    db: Session,
+    borrador: BorradorDB,
+    conceptos: Sequence[Any],
+    cuotas: list[Any],
+    referencias: list[tuple[int, Decimal | None]],
+) -> None:
+    for modelo in (BorradorConceptoDB, BorradorCuotaDB, BorradorReferenciaDB):
+        db.execute(delete(modelo).where(modelo.id_borrador == borrador.id_borrador))
+    for orden, concepto in enumerate(conceptos, start=1):
+        db.add(
+            BorradorConceptoDB(
+                id_borrador=borrador.id_borrador,
+                orden=orden,
+                id_tipo_entregable=concepto.id_tipo_entregable,
+                descripcion=" ".join(str(concepto.descripcion).split()),
+                cantidad=concepto.cantidad,
+                unidad_medida=concepto.unidad_medida
+                if concepto.unidad_medida in ("ZZ", "NIU")
+                else "ZZ",
+                valor_unitario=concepto.valor_unitario,
+            )
+        )
+    for cuota in cuotas:
+        db.add(
+            BorradorCuotaDB(
+                id_borrador=borrador.id_borrador,
+                numero=cuota.numero,
+                vencimiento=cuota.vencimiento,
+                monto=cuota.monto,
+            )
+        )
+    for id_factura, monto in referencias:
+        db.add(
+            BorradorReferenciaDB(
+                id_borrador=borrador.id_borrador, id_factura=id_factura, monto_afectado=monto
+            )
+        )
+
+
+def _aplicar_factura(db: Session, borrador: BorradorDB, datos: FacturaBorrador) -> None:
+    validar_cliente(db, datos.id_contratante)
+    validar_direccion(db, datos.id_contratante, datos.id_direccion)
+    validar_proyecto(db, datos.id_contratante, datos.id_proyecto)
+    validar_contrato(db, datos.id_contratante, datos.id_proyecto, datos.id_contrato)
+    validar_conceptos(db, datos.conceptos, exigir_entregable=True)
+    validar_moneda(datos.moneda, datos.tipo_cambio)
+    borrador.id_tipo_comprobante = id_de_tipo(db, FACTURA)
+    borrador.id_contratante = datos.id_contratante
+    borrador.id_direccion = datos.id_direccion
+    borrador.id_proyecto = datos.id_proyecto
+    borrador.id_contrato = datos.id_contrato
+    borrador.moneda = datos.moneda
+    borrador.tipo_cambio = datos.tipo_cambio
+    borrador.condicion_pago = datos.condicion_pago
+    borrador.codigo_detraccion = datos.codigo_detraccion
+    borrador.observacion = datos.observacion
+    borrador.codigo_tipo_nota = None
+    borrador.motivo_nota = None
+    borrador.sustento_multiple = None
+    db.flush()
+    _escribir_detalle(db, borrador, datos.conceptos, datos.cuotas, [])
+
+
+def _aplicar_nota(db: Session, borrador: BorradorDB, datos: NotaCreditoBorrador) -> None:
+    facturas = facturas_de_la_nota(db, datos)
+    primera = facturas[0]
+    validar_cliente(db, primera.id_contratante)
+    conceptos: Sequence[ConceptoEntrada | ComprobanteConcepto] = datos.conceptos
+    if not conceptos:
+        if datos.codigo_tipo_nota not in ANULAN_TOTALMENTE:
+            raise ReglaNegocio(
+                "Indique las líneas de la nota de crédito.", codigo="CONCEPTOS_REQUERIDOS"
+            )
+        conceptos = list(
+            db.scalars(
+                select(ComprobanteConcepto)
+                .where(ComprobanteConcepto.id_comprobante == primera.id_comprobante)
+                .order_by(ComprobanteConcepto.orden_detalle)
+            ).all()
+        )
+        incompletas = any(c.cantidad is None or c.valor_unitario is None for c in conceptos)
+        if not conceptos or incompletas:
+            raise ReglaNegocio(
+                "La factura no tiene líneas completas registradas: indique las de la nota.",
+                codigo="CONCEPTOS_REQUERIDOS",
+            )
+    validar_conceptos(db, conceptos, exigir_entregable=False)
+    borrador.id_tipo_comprobante = id_de_tipo(db, NOTA_CREDITO)
+    borrador.id_contratante = primera.id_contratante
+    borrador.id_direccion = primera.id_direccion
+    borrador.id_proyecto = primera.id_proyecto
+    borrador.id_contrato = None
+    borrador.moneda = primera.moneda
+    borrador.tipo_cambio = primera.tipo_cambio
+    borrador.condicion_pago = None
+    borrador.codigo_detraccion = None
+    borrador.observacion = datos.observacion
+    borrador.codigo_tipo_nota = TipoNotaCredito(datos.codigo_tipo_nota).value
+    borrador.motivo_nota = datos.motivo
+    borrador.sustento_multiple = datos.sustento_multiple if len(facturas) > 1 else None
+    db.flush()
+    referencias = [(f.id_factura, f.monto_afectado) for f in datos.facturas]
+    _escribir_detalle(db, borrador, conceptos, [], referencias)
+
+
+def _resumen_auditoria(borrador: BorradorDB, tipo: str, conceptos: int) -> dict[str, Any]:
+    return {
+        "tipo": tipo,
+        "id_cliente": borrador.id_contratante,
+        "id_proyecto": borrador.id_proyecto,
+        "moneda": borrador.moneda,
+        "conceptos": conceptos,
+        "codigo_tipo_nota": borrador.codigo_tipo_nota,
+    }
+
+
+def crear(db: Session, actor: Actor, datos: FacturaBorrador | NotaCreditoBorrador) -> BorradorDB:
+    borrador = BorradorDB(
+        estado="BORRADOR",
+        id_tipo_comprobante=id_de_tipo(db, FACTURA),
+        id_contratante=0,
+        moneda="PEN",
+        creado_por=actor.id_usuario,
+        creado_en=ahora_utc(),
+    )
+    if isinstance(datos, FacturaBorrador):
+        borrador.id_contratante = datos.id_contratante
+        validar_cliente(db, datos.id_contratante)
+        db.add(borrador)
+        _aplicar_factura(db, borrador, datos)
+    else:
+        facturas = facturas_de_la_nota(db, datos)
+        borrador.id_contratante = facturas[0].id_contratante
+        db.add(borrador)
+        _aplicar_nota(db, borrador, datos)
+    registrar(
+        db,
+        actor,
+        accion=Accion.CREAR,
+        entidad=Entidad.BORRADOR,
+        id_entidad=borrador.id_borrador,
+        despues=_resumen_auditoria(
+            borrador, datos.tipo, len(conceptos_de(db, borrador.id_borrador))
+        ),
+    )
+    db.commit()
+    return borrador
+
+
+def _exigir_editable(borrador: BorradorDB) -> None:
+    if borrador.estado != "BORRADOR":
+        raise ReglaNegocio(
+            f"El borrador está {borrador.estado.lower()} y ya no puede modificarse.",
+            codigo="BORRADOR_CERRADO",
+        )
+
+
+def tipo_nota(borrador: BorradorDB) -> TipoNotaCredito:
+    if borrador.codigo_tipo_nota is None:  # pragma: no cover - lo exige el borrador de nota
+        raise ReglaNegocio("La nota de crédito no indica su tipo.", codigo="TIPO_NOTA_REQUERIDO")
+    return TipoNotaCredito(borrador.codigo_tipo_nota)
+
+
+def reemplazar(
+    db: Session, actor: Actor, id_borrador: int, datos: FacturaBorrador | NotaCreditoBorrador
+) -> BorradorDB:
+    borrador = obtener_borrador(db, id_borrador, bloquear=True)
+    _exigir_editable(borrador)
+    tipo_actual = (
+        "FACTURA" if codigo_de_tipo(db, borrador.id_tipo_comprobante) == FACTURA else "NOTA_CREDITO"
+    )
+    if datos.tipo != tipo_actual:
+        raise ReglaNegocio("Un borrador no cambia de tipo: cree uno nuevo.", codigo="TIPO_DISTINTO")
+    if isinstance(datos, FacturaBorrador):
+        _aplicar_factura(db, borrador, datos)
+    else:
+        _aplicar_nota(db, borrador, datos)
+    borrador.actualizado_por = actor.id_usuario
+    borrador.actualizado_en = ahora_utc()
+    registrar(
+        db,
+        actor,
+        accion=Accion.ACTUALIZAR,
+        entidad=Entidad.BORRADOR,
+        id_entidad=id_borrador,
+        despues=_resumen_auditoria(borrador, datos.tipo, len(conceptos_de(db, id_borrador))),
+    )
+    db.commit()
+    return borrador
+
+
+def descartar(db: Session, actor: Actor, id_borrador: int, motivo: str) -> BorradorDB:
+    borrador = obtener_borrador(db, id_borrador, bloquear=True)
+    _exigir_editable(borrador)
+    borrador.estado = "DESCARTADO"
+    borrador.motivo_descarte = motivo
+    borrador.cerrado_por = actor.id_usuario
+    borrador.cerrado_en = ahora_utc()
+    registrar(
+        db,
+        actor,
+        accion=Accion.DESCARTAR,
+        entidad=Entidad.BORRADOR,
+        id_entidad=id_borrador,
+        despues={"motivo": motivo},
+    )
+    db.commit()
+    return borrador

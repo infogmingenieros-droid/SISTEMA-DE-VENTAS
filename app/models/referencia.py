@@ -29,3 +29,12 @@ class UbigeoDB(Base):
     departamento: Mapped[str | None] = mapped_column("nomdep", String(250))
     provincia: Mapped[str | None] = mapped_column("nomprov", String(250))
     distrito: Mapped[str | None] = mapped_column("nomdist", String(250))
+
+
+class EmpresaEmisoraDB(Base):
+    __tablename__ = "empresaemisora"
+
+    id_empresa_emisora: Mapped[int] = mapped_column("IdEmpresaEmisora", Integer, primary_key=True)
+    ruc: Mapped[str] = mapped_column("RUC", String(11))
+    razon_social: Mapped[str] = mapped_column("RazonSocial", String(200))
+    es_actual: Mapped[bool] = mapped_column("EsActual", Boolean)
