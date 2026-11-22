@@ -85,3 +85,21 @@ class SerieActualizar(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     activa: bool
+
+
+class FeriadoSalida(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    fecha: date
+    descripcion: str
+    tipo: Literal["FERIADO", "NO_LABORABLE"]
+
+
+class FeriadoCrear(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fecha: date
+    descripcion: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=3, max_length=100)
+    ]
+    tipo: Literal["FERIADO", "NO_LABORABLE"] = "FERIADO"

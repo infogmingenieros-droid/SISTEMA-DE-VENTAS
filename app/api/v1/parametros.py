@@ -15,6 +15,8 @@ from app.models.comprobante import TipoComprobante
 from app.models.facturacion import SerieDB
 from app.schemas.parametros import (
     CodigoTasa,
+    FeriadoCrear,
+    FeriadoSalida,
     ParametroActualizar,
     ParametroSalida,
     SerieActualizar,
@@ -163,3 +165,41 @@ def actualizar_serie(
 ) -> SerieSalida:
     servicio.cambiar_estado_serie(db, actual.actor, id_serie, activa=datos.activa)
     return _serie(*servicio.serie_con_tipo(db, id_serie))
+
+
+# ----------------------------------------------------------------------------- feriados
+
+
+@router.get(
+    "/feriados", response_model=list[FeriadoSalida], summary="Feriados y días no laborables"
+)
+def listar_feriados(
+    db: BaseDatos, anio: Annotated[int | None, Query(ge=2000, le=2100)] = None
+) -> list[FeriadoSalida]:
+    """Días inhábiles que se descuentan al calcular plazos (p. ej. de la detracción)."""
+    return [FeriadoSalida.model_validate(f) for f in servicio.listar_feriados(db, anio=anio)]
+
+
+@router.post(
+    "/feriados",
+    response_model=FeriadoSalida,
+    status_code=status.HTTP_201_CREATED,
+    summary="Registrar un feriado o día no laborable",
+    responses=respuestas_error(409),
+)
+def crear_feriado(datos: FeriadoCrear, actual: Administrador, db: BaseDatos) -> FeriadoSalida:
+    return FeriadoSalida.model_validate(
+        servicio.crear_feriado(
+            db, actual.actor, fecha=datos.fecha, descripcion=datos.descripcion, tipo=datos.tipo
+        )
+    )
+
+
+@router.delete(
+    "/feriados/{fecha}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Eliminar un feriado",
+    responses=respuestas_error(404),
+)
+def eliminar_feriado(fecha: date, actual: Administrador, db: BaseDatos) -> None:
+    servicio.eliminar_feriado(db, actual.actor, fecha)
