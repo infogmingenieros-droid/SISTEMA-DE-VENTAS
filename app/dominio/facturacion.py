@@ -170,6 +170,7 @@ class TipoNotaCredito(StrEnum):
     BONIFICACION = "08"
     DISMINUCION_VALOR = "09"
     OTROS = "10"
+    AJUSTE_CUOTAS = "13"  # ajustes de montos y/o fechas de pago (facturas al crédito)
 
 
 # Efecto interno de cada tipo (columna notascredito.TipoAfectacion) y si reduce el saldo.
@@ -184,6 +185,7 @@ _EFECTO: dict[TipoNotaCredito, tuple[str, bool]] = {
     TipoNotaCredito.BONIFICACION: ("DESCUENTO", True),
     TipoNotaCredito.DISMINUCION_VALOR: ("DESCUENTO", True),
     TipoNotaCredito.OTROS: ("OTRO", True),
+    TipoNotaCredito.AJUSTE_CUOTAS: ("AJUSTE", False),
 }
 
 ANULAN_TOTALMENTE = frozenset(

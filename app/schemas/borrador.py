@@ -99,6 +99,11 @@ class NotaCreditoBorrador(BaseModel):
         max_length=100,
         description="En anulaciones y devoluciones totales, si se omiten se copian de la factura.",
     )
+    cuotas: list[CuotaEntrada] = Field(
+        default_factory=list,
+        max_length=99,
+        description="Solo en el tipo 13: nuevo cronograma de las cuotas pendientes.",
+    )
 
 
 ContenidoBorrador = Annotated[FacturaBorrador | NotaCreditoBorrador, Field(discriminator="tipo")]

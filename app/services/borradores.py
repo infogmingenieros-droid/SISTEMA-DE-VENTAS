@@ -373,6 +373,29 @@ def esta_anulada(db: Session, id_factura: int) -> bool:
     return bool(db.scalar(consulta))
 
 
+def _validar_ajuste_de_cuotas(
+    factura: Comprobante, datos: NotaCreditoBorrador, *, cantidad_facturas: int
+) -> None:
+    """Tipo 13: una sola factura al crédito, nuevo cronograma y sin importes."""
+    if cantidad_facturas > 1:
+        raise ReglaNegocio(
+            "Una nota tipo 13 reprograma las cuotas de una sola factura.",
+            codigo="AJUSTE_MULTIPLE",
+        )
+    if factura.condicion_pago != "CREDITO":
+        raise ReglaNegocio(
+            "Una nota tipo 13 solo modifica facturas emitidas al crédito.",
+            codigo="FACTURA_AL_CONTADO",
+        )
+    if not datos.cuotas:
+        raise ReglaNegocio("Indique el nuevo cronograma de cuotas.", codigo="CUOTAS_REQUERIDAS")
+    if any(c.valor_unitario != 0 for c in datos.conceptos):
+        raise ReglaNegocio(
+            "Una nota tipo 13 no altera el valor de venta ni el IGV: sus líneas van en 0.00.",
+            codigo="IMPORTE_EN_AJUSTE",
+        )
+
+
 def facturas_de_la_nota(db: Session, datos: NotaCreditoBorrador) -> list[Comprobante]:
     """Valida las facturas que modificará una nota y las devuelve en orden."""
     ids = [f.id_factura for f in datos.facturas]
@@ -400,6 +423,13 @@ def facturas_de_la_nota(db: Session, datos: NotaCreditoBorrador) -> list[Comprob
                 "Todas las facturas de una nota deben ser del mismo cliente y moneda.",
                 codigo="FACTURAS_INCOMPATIBLES",
             )
+    if datos.codigo_tipo_nota == TipoNotaCredito.AJUSTE_CUOTAS:
+        _validar_ajuste_de_cuotas(primera, datos, cantidad_facturas=len(facturas))
+    elif datos.cuotas:
+        raise ReglaNegocio(
+            "Solo una nota tipo 13 (ajuste de montos y/o fechas de pago) registra cuotas.",
+            codigo="CUOTAS_EN_NOTA",
+        )
     if len(facturas) > 1:
         if datos.codigo_tipo_nota in ANULAN_TOTALMENTE:
             raise ReglaNegocio(
@@ -491,6 +521,13 @@ def _aplicar_nota(db: Session, borrador: BorradorDB, datos: NotaCreditoBorrador)
     primera = facturas[0]
     validar_cliente(db, primera.id_contratante)
     conceptos: Sequence[ConceptoEntrada | ComprobanteConcepto] = datos.conceptos
+    es_ajuste = datos.codigo_tipo_nota == TipoNotaCredito.AJUSTE_CUOTAS
+    if not conceptos and es_ajuste:
+        conceptos = [
+            ConceptoEntrada(
+                descripcion="Ajuste de montos y/o fechas de pago", valor_unitario=Decimal("0")
+            )
+        ]
     if not conceptos:
         if datos.codigo_tipo_nota not in ANULAN_TOTALMENTE:
             raise ReglaNegocio(
@@ -525,7 +562,7 @@ def _aplicar_nota(db: Session, borrador: BorradorDB, datos: NotaCreditoBorrador)
     borrador.sustento_multiple = datos.sustento_multiple if len(facturas) > 1 else None
     db.flush()
     referencias = [(f.id_factura, f.monto_afectado) for f in datos.facturas]
-    _escribir_detalle(db, borrador, conceptos, [], referencias)
+    _escribir_detalle(db, borrador, conceptos, datos.cuotas if es_ajuste else [], referencias)
 
 
 def _resumen_auditoria(borrador: BorradorDB, tipo: str, conceptos: int) -> dict[str, Any]:
