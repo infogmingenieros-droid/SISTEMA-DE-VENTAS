@@ -51,6 +51,8 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 007 | Series (`fac_serie`) y correlativos numéricos: sin duplicados, sin saltos y sin renumeración. |
 | 008 | Corrección de la semilla del catálogo: SST / SPCI (Sistema de Protección Contra Incendios) y PAC / Locación de servicios. |
 | 009 | Maestros: tipo de documento SUNAT (cat. 06) con validación del RUC en la base, una sola dirección principal por cliente, línea de servicio y ámbito (`proyecto_ubicacion`) del proyecto, y datos de experiencia del contrato (objeto, suscripción, consorcio). |
+| 010 | Adendas y modificatorias con variación de importe con signo (adicional o reducción); el monto vigente del contrato lo calcula la API. |
+| 011 | Facturación: borradores (`fac_borrador` y detalle), copia de los datos del adquirente y enlaces XML/CDR en el comprobante, cuotas de facturas al crédito (`comprobante_cuota`) y tipo de nota de crédito del catálogo SUNAT 09. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
