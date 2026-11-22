@@ -4,7 +4,20 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import salud
-from app.api.v1 import auditoria, autenticacion, clientes, comprobante, detraccion, roles, usuarios
+from app.api.v1 import (
+    auditoria,
+    autenticacion,
+    catalogo,
+    clientes,
+    comprobante,
+    detraccion,
+    parametros,
+    proyectos,
+    referencias,
+    roles,
+    tesoreria,
+    usuarios,
+)
 from app.core.config import VERSION, Settings, settings
 from app.core.errores import registrar_manejadores
 from app.core.middleware import CABECERA_REQUEST_ID, MiddlewareTrazabilidad
@@ -59,7 +72,13 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.include_router(usuarios.router, prefix="/api/v1")
     app.include_router(roles.router, prefix="/api/v1")
     app.include_router(auditoria.router, prefix="/api/v1")
-    app.include_router(comprobante.router, prefix="/api/v1")
     app.include_router(clientes.router, prefix="/api/v1")
+    app.include_router(proyectos.router, prefix="/api/v1")
+    app.include_router(proyectos.router_contratos, prefix="/api/v1")
+    app.include_router(catalogo.router, prefix="/api/v1")
+    app.include_router(parametros.router, prefix="/api/v1")
+    app.include_router(tesoreria.router, prefix="/api/v1")
+    app.include_router(referencias.router, prefix="/api/v1")
+    app.include_router(comprobante.router, prefix="/api/v1")
     app.include_router(detraccion.router, prefix="/api/v1")
     return app

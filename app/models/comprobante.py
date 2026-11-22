@@ -1,5 +1,8 @@
-"""Mapeo parcial para consultar las tablas existentes. No usar para altas,
-es decir no usar para INSERT o registros nuevos."""
+"""Comprobantes, tipos y conceptos.
+
+Mapeo parcial de tablas heredadas para consulta. Las altas de comprobantes llegan con la
+fase de facturación (servicios con transacción, numeración y auditoría).
+"""
 
 from datetime import date
 from decimal import Decimal
@@ -66,6 +69,12 @@ class Comprobante(Base):
         nullable=True,
     )
 
+    id_contrato_proyecto: Mapped[int | None] = mapped_column(
+        "IdContratoProyecto",
+        ForeignKey("contratosdeproyectos.IdContratoProyecto"),
+        nullable=True,
+    )
+
     tipo_operacion: Mapped[str | None] = mapped_column(
         "TipoOperacion",
         CHAR(4),
@@ -118,30 +127,6 @@ class Comprobante(Base):
     moneda: Mapped[str] = mapped_column(
         "Moneda",
         CHAR(3),
-    )
-
-
-# PROYECTO
-
-
-class Proyecto(Base):
-    __tablename__ = "proyectos"
-
-    id_proyecto: Mapped[int] = mapped_column(
-        "IdProyecto",
-        Integer,
-        primary_key=True,
-    )
-
-    nombre: Mapped[str] = mapped_column(
-        "Nombre",
-        String(5000),
-    )
-
-    servicio: Mapped[str | None] = mapped_column(
-        "Servicio",
-        String(5000),
-        nullable=True,
     )
 
 
