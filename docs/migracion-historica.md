@@ -11,6 +11,11 @@ Mientras tanto, los datos históricos **no se modifican**. Las reglas nuevas del
 | H-01 | La factura E001-15 (diciembre de 2017) registra una detracción de 12 %. En esa fecha la tasa era 10 % (R.S. 203-2014; el 12 % rige desde el 01/04/2018 por R.S. 071-2018). | Recalcular con la tasa vigente en la fecha de emisión (`par_tasa`), previa conformidad de Contabilidad. |
 | H-02 | Hay 39 facturas de más de S/ 700 sin fila de detracción. | Revisar cada una contra el Excel y registrar su estado: REGISTRADA, NO_APLICA, NO_UBICADA o autodetracción. |
 | H-03 | Ningún comprobante tiene tipo de operación SUNAT (catálogo 51). | Derivarlo: 1001 si la operación está sujeta a detracción y 0101 en otro caso (por ejemplo, venta de activo fijo). |
+| H-15 | Los 402 comprobantes tienen vacío el emisor (`IdEmpresaEmisora`). | Asignar GM (único emisor registrado; toda la serie E001 es suya). |
+| H-16 | En 6 casos, un correlativo posterior tiene una fecha de emisión anterior a la del número previo. | Revisar contra los PDF y CDR; los comprobantes nuevos ya no lo permiten. |
+| H-17 | La unidad de medida histórica es `UNIDAD`, no un código SUNAT. | Pasar a `ZZ` (servicios) o `NIU` (bienes, p. ej. venta de activo). |
+| H-18 | Ningún comprobante tiene condición de pago (contado o crédito) ni cuotas. | Completar desde el Excel si se cuenta con el dato; si no, dejar sin cuotas. |
+| H-19 | Las 78 notas de crédito no tienen líneas de detalle ni tipo de nota SUNAT (catálogo 09). | Asignar el código según el tipo de afectación (ANULACION → 01, DESCUENTO → 04, etc.) y registrar una línea con su motivo. |
 
 ## Notas de crédito
 
