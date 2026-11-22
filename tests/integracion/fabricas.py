@@ -218,23 +218,59 @@ def crear_detraccion(
     estado: str = "REGISTRADA",
     monto: Decimal | None = Decimal("142.00"),
     porcentaje: Decimal | None = Decimal("12.00"),
+    constancia: str | None = None,
+    fecha_deposito: date = date(2026, 1, 16),
+    depositado_por: str = "CLIENTE",
 ) -> int:
+    """Detracción de una factura. REGISTRADA lleva constancia, fecha y monto depositado."""
     registrada = estado == "REGISTRADA"
+    con_calculo = estado in ("REGISTRADA", "PENDIENTE", "NO_UBICADA")
     return _insertar(
         db,
         """
         INSERT INTO detracciones
-            (IdComprobante, NumeroConstancia, MontoDetraccion, FechaDetraccion,
-             PorcentajeDetraccion, Estado)
-        VALUES (:c, :n, :m, :f, :p, :e)
+            (IdComprobante, NumeroConstancia, MontoDetraccion, MontoDepositado, FechaDetraccion,
+             DepositadoPor, PorcentajeDetraccion, CodigoBienServicio, Estado)
+        VALUES (:c, :n, :m, :md, :f, :dp, :p, :cb, :e)
         """,
         c=id_comprobante,
-        n=f"CONST-{_siguiente()}" if registrada else None,
-        m=monto if estado in ("REGISTRADA", "PENDIENTE", "NO_UBICADA") else None,
-        f=date(2026, 1, 16) if registrada else None,
-        p=porcentaje if estado in ("REGISTRADA", "PENDIENTE", "NO_UBICADA") else None,
+        n=(constancia or f"CONST-{_siguiente()}") if registrada else None,
+        m=monto if con_calculo else None,
+        md=monto if registrada else None,
+        f=fecha_deposito if registrada else None,
+        dp=depositado_por if registrada else None,
+        p=porcentaje if con_calculo else None,
+        cb="022" if con_calculo else None,
         e=estado,
     )
+
+
+def registrar_pago(
+    db: Session,
+    id_factura: int,
+    *,
+    monto: Decimal,
+    fecha: date,
+    banco: int = 1,
+) -> int:
+    """Depósito bancario aplicado a una factura (en su moneda, soles)."""
+    id_deposito = _insertar(
+        db,
+        "INSERT INTO depositosbanco (IdBanco, FechaAbono, MontoTotalDepositado, Moneda, Canal) "
+        "VALUES (:b, :f, :m, 'PEN', 'TRANSFERENCIA')",
+        b=banco,
+        f=fecha,
+        m=monto,
+    )
+    _insertar(
+        db,
+        "INSERT INTO pagosfactura (IdDepositoBancario, IdComprobante, MontoAplicado) "
+        "VALUES (:d, :c, :m)",
+        d=id_deposito,
+        c=id_factura,
+        m=monto,
+    )
+    return id_deposito
 
 
 # ----------------------------------------------------------------------------- identidad
