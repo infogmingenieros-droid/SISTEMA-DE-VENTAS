@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación y detracciones. Siguiente: cobranzas.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación, detracciones y cobranzas. Siguiente: cuentas por cobrar y reportes.
 
 ## Stack
 
@@ -93,7 +93,8 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 
 - **Numeración:** cada serie (`fac_serie`) lleva su último correlativo. Un número no puede repetirse ni saltar al siguiente disponible, y la numeración de un comprobante registrado no se modifica.
 - **Notas de crédito:** una NC modifica una o varias facturas del mismo cliente y moneda, con el importe afectado en cada una. Ninguna factura recibe más crédito que su total, y una NC no reparte más que su propio total. Si modifica varias facturas, la API exige el sustento (regla SUNAT).
-- **Depósitos:** cada depósito registra su canal. En EFECTIVO se exige quién depositó. La cuenta de destino debe coincidir con el banco y la moneda, y el número de operación no se repite.
+- **Depósitos:** cada depósito registra su canal. En EFECTIVO se exige quién depositó. La cuenta de destino debe coincidir con el banco y la moneda, y el número de operación no se repite entre los depósitos vigentes. Un depósito se anula (no se borra) y solo si no tiene pagos ni está conciliado; uno anulado ya no se modifica ni recibe pagos.
+- **Ajustes de saldo:** solo en facturas, con su naturaleza (faltante o excedente) y un ciclo de aprobación que la base hace cumplir (pendiente → aprobado o rechazado; aprobado → anulado). Su importe, tipo y factura no cambian después del registro.
 - **Tasas:** el IGV y la detracción se aplican según la fecha de emisión (por ejemplo, 10 % hasta el 31/03/2018 y 12 % desde el 01/04/2018). Los periodos de vigencia no se superponen, y el comprobante guarda la tasa usada.
 - **Catálogo:** cada concepto facturado apunta a una línea de servicio y un tipo de entregable.
 - **Clientes:** el tipo de documento sigue el catálogo SUNAT 06, y la base valida el dígito verificador del RUC. Cada cliente tiene una sola dirección principal y debe estar activa.
@@ -146,6 +147,32 @@ La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas 
 
   Lo demás queda pendiente u observado para conciliar a mano. Un depósito ya importado no se duplica.
 
+## Cobranzas
+
+- **Depósitos:**
+  - se registran en una cuenta corriente o de ahorros de GM, de la que toman el banco y la moneda;
+  - el número de operación es obligatorio y la fecha de abono no puede ser futura;
+  - los pagos en efectivo se registran como el depósito bancario final (`canal = EFECTIVO`) con quién lo depositó;
+  - un depósito se corrige (`PATCH`) o se anula con su motivo; nunca se borra.
+- **Aplicación de pagos:** un depósito se aplica a una o varias facturas de un mismo cliente, y una factura recibe pagos de varios depósitos. Cada pago tiene dos topes:
+  - el de la factura (`tope_pago`): el saldo más la tolerancia, o el total si la detracción aún no se depositó (autodetracción);
+  - lo disponible en el depósito.
+
+  Si las monedas difieren, el pago indica el tipo de cambio. Un pago aplicado por error se revierte con su motivo.
+- **Estado de cobranza** (`GET /cobranzas/facturas/{id}`): saldo = total − notas de crédito − detracción a cargo del cliente − pagos ∓ ajustes.
+  - La detracción se descuenta si la deposita el cliente.
+  - Si la deposita GM (autodetracción), el cliente paga el total.
+  - Mientras no esté depositada, lo pagado se interpreta como el neto o como el total, según a cuál se acerque más.
+- **Ajustes de saldo:** cierran diferencias por redondeo, comisiones bancarias, tipo de cambio, penalidades, compensaciones o liquidaciones, siempre con su sustento.
+  - Contabilidad los aprueba mientras la suma de ajustes aprobados de la factura no supere S/ 5.00 o US$ 2.00 (`par_parametro`).
+  - Por encima aprueba Gerencia: el ajuste queda pendiente hasta su aprobación o rechazo.
+  - Al aprobar se verifica que el ajuste siga cabiendo en el saldo.
+- **Conciliación bancaria:** se importan los abonos del estado de cuenta de cada cuenta de GM (BCP, BBVA). El sistema concilia automáticamente solo con evidencia inequívoca:
+  - el mismo número de operación y monto;
+  - o un único depósito y un único abono con la misma fecha y monto (transferencias desde otros bancos).
+
+  El resto queda por identificar. A mano se concilia con un depósito, se registra el depósito desde el abono o se marca `NO_COBRANZA` (p. ej., una transferencia entre cuentas propias). `GET /cobranzas/conciliacion` resume la cuenta en un periodo.
+
 ## Módulos de la API (v1)
 
 | Módulo | Rutas | Permisos |
@@ -163,6 +190,9 @@ La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas 
 | Comprobantes | `/comprobantes`, `/comprobantes/{id}`, `/comprobantes/{id}/enlaces` | `comprobantes:leer` / `comprobantes:emitir` |
 | Detracciones | `/detracciones`, `/detracciones/vencimientos`, `/detracciones/resumen`, `/detracciones/{id}/constancia`, `/detracciones/{id}/no-ubicada`, `/detracciones/movimientos` (extracto y conciliación) | `detracciones:leer` / `detracciones:gestionar` |
 | Feriados | `/feriados` | lectura con sesión / `parametros:gestionar` |
+| Cobranzas | `/cobranzas/depositos`, `/cobranzas/depositos/{id}/aplicaciones`, `/cobranzas/depositos/{id}/anular`, `/cobranzas/aplicaciones/{id}/revertir`, `/cobranzas/facturas` | `cobranzas:leer` / `cobranzas:registrar` |
+| Ajustes de saldo | `/cobranzas/ajustes`, `/cobranzas/ajustes/{id}/aprobar`, `/rechazar`, `/anular` | `cobranzas:leer` / `cobranzas:registrar` / `ajustes:aprobar_menor` / `ajustes:aprobar_mayor` |
+| Conciliación bancaria | `/cobranzas/movimientos`, `/cobranzas/movimientos/reprocesar`, `/cobranzas/movimientos/{id}/conciliar`, `/registrar-deposito`, `/excluir`, `/reabrir`, `/cobranzas/conciliacion` | `cobranzas:leer` / `conciliacion:gestionar` |
 
 Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`). Las ediciones usan `PATCH` parcial: solo cambian los campos enviados, y los obligatorios no aceptan `null`. Los maestros no se borran: se desactivan. Toda alta o cambio queda en la auditoría con los valores anteriores y nuevos.
 
