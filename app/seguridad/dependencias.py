@@ -95,21 +95,37 @@ def usuario_autenticado(
     )
 
 
+def _autorizar(
+    actual: UsuarioActual, permisos: tuple[Permiso, ...], *, todos: bool
+) -> UsuarioActual:
+    if actual.debe_cambiar_clave:
+        raise Prohibido(
+            "Debe cambiar su contraseña temporal antes de continuar.",
+            codigo="CAMBIO_CLAVE_REQUERIDO",
+        )
+    cumple = all if todos else any
+    if not cumple(actual.tiene(p) for p in permisos):
+        raise Prohibido("No tiene permiso para realizar esta operación.", codigo="PERMISO_DENEGADO")
+    return actual
+
+
 def requiere(*permisos: Permiso) -> Callable[..., UsuarioActual]:
     """Exige sesión válida, clave definitiva y TODOS los permisos indicados."""
 
     def dependencia(
         actual: Annotated[UsuarioActual, Depends(usuario_autenticado)],
     ) -> UsuarioActual:
-        if actual.debe_cambiar_clave:
-            raise Prohibido(
-                "Debe cambiar su contraseña temporal antes de continuar.",
-                codigo="CAMBIO_CLAVE_REQUERIDO",
-            )
-        if not all(actual.tiene(p) for p in permisos):
-            raise Prohibido(
-                "No tiene permiso para realizar esta operación.", codigo="PERMISO_DENEGADO"
-            )
-        return actual
+        return _autorizar(actual, permisos, todos=True)
+
+    return dependencia
+
+
+def requiere_alguno(*permisos: Permiso) -> Callable[..., UsuarioActual]:
+    """Exige sesión válida, clave definitiva y AL MENOS UNO de los permisos indicados."""
+
+    def dependencia(
+        actual: Annotated[UsuarioActual, Depends(usuario_autenticado)],
+    ) -> UsuarioActual:
+        return _autorizar(actual, permisos, todos=False)
 
     return dependencia
