@@ -56,6 +56,11 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 012 | Nota de crédito tipo 13 (ajuste de montos y/o fechas de pago): solo sobre facturas al crédito, con importe 0.00 y su propio cronograma de cuotas. |
 | 013 | Detracciones: monto depositado, depositante (cliente o GM, autodetracción), constancia única y fecha validada; extracto de la cuenta de detracciones (`tes_movimiento_detraccion`) y feriados (`par_feriado`, 2024-2027) para los plazos. |
 | 014 | Cobranzas: depósitos con anulación (sin borrado) y número de operación único entre vigentes; quién aplicó cada pago; ajustes de saldo con naturaleza (faltante o excedente) y ciclo de aprobación; abonos de los estados de cuenta bancarios (`tes_movimiento_bancario`) para la conciliación. |
+| 015 | Migración histórica: bitácora inmutable de correcciones (`sis_correccion_historica`) y verificación `sis_exigir`. |
+| 016 | Histórico: emisor GM (H-15), tipo de operación de las facturas (H-03) y unidad de medida SUNAT (H-17). |
+| 017 | Histórico: cálculo de las detracciones por depositar sin porcentaje o monto (H-23). |
+| 018 | Histórico: reclasificación de los 49 textos de servicio al catálogo de entregables. |
+| 019 | Histórico: línea de servicio de los proyectos según lo facturado (H-13). |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
