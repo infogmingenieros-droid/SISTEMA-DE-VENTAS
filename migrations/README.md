@@ -61,6 +61,10 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 017 | Histórico: cálculo de las detracciones por depositar sin porcentaje o monto (H-23). |
 | 018 | Histórico: reclasificación de los 49 textos de servicio al catálogo de entregables. |
 | 019 | Histórico: línea de servicio de los proyectos según lo facturado (H-13). |
+| 020 | Histórico: voucher de 246 depósitos tomado del Excel de control (H-09). |
+| 021 | Histórico: detracción de las 39 facturas sin ella y su tipo de operación (H-02, H-03). |
+| 022 | Histórico: tipo de nota SUNAT y línea de detalle de las 78 notas de crédito (H-19). |
+| 023 | Histórico: dirección principal de los clientes y dirección faltante tomada del Excel (H-12). |
 
 ## Prefijos de las tablas propias del sistema de ventas
 

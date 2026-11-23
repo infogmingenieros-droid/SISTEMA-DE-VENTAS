@@ -1,10 +1,11 @@
-"""Migración histórica (Fase 9, entrega 1): bitácora y correcciones exactas.
+"""Migración histórica (Fase 9): bitácora, correcciones exactas y datos del Excel.
 
 La base de pruebas no tiene datos históricos: cada prueba crea registros con la forma del
 histórico y vuelve a ejecutar la migración dentro de su transacción (sin START TRANSACTION
 ni COMMIT, que confirmarían la transacción de la prueba).
 """
 
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -21,11 +22,21 @@ from tests.integracion import fabricas as f
 D = Decimal
 
 
-def _reaplicar(db: Session, version: str) -> None:
-    migracion = next(m for m in descubrir() if m.version == version)
-    for sentencia in sentencias_sql(migracion.contenido):
+def _reaplicar(db: Session, version: str, *, valores: dict[str, str] | None = None) -> None:
+    """Ejecuta la migración; `valores` reemplaza las filas de datos de una tabla temporal."""
+    contenido = next(m for m in descubrir() if m.version == version).contenido
+    for tabla, filas in (valores or {}).items():
+
+        def reemplazo(coincidencia: re.Match[str], filas: str = filas) -> str:
+            return coincidencia.group(1) + filas + ";\n"
+
+        patron = rf"(INSERT INTO {tabla} \([^)]*\) VALUES\n)(.*?);\n"
+        contenido, cambios = re.subn(patron, reemplazo, contenido, count=1, flags=re.S)
+        assert cambios == 1, f"No se encontraron los datos de {tabla}"
+    for sentencia in sentencias_sql(contenido):
         if sentencia.upper() not in ("START TRANSACTION", "COMMIT"):
-            db.connection().exec_driver_sql(sentencia)
+            # El driver formatea «%» en las sentencias de SQLAlchemy (el aplicador real no).
+            db.connection().exec_driver_sql(sentencia.replace("%", "%%"))
 
 
 def _valor(db: Session, sql: str, **parametros: Any) -> Any:
@@ -277,3 +288,168 @@ def test_linea_de_servicio_de_los_proyectos(db: Session) -> None:
     assert ("H-13", f"proyecto {mayoritario}", "IdLineaServicio", None, "PAC") in _bitacora(
         db, "019"
     )
+
+
+# ----------------------------------------------------------------------------- 020
+
+
+def test_vouchers_de_los_depositos(db: Session) -> None:
+    factura = f.crear_comprobante(db, id_cliente=f.crear_cliente(db))
+    con_voucher = f.registrar_pago(db, factura, monto=D("500.00"), fecha=date(2026, 2, 1))
+    sin_voucher = f.registrar_pago(db, factura, monto=D("300.00"), fecha=date(2026, 3, 1))
+    numero = _numero(db, factura)
+    enlace = "https://drive.google.com/v1"
+
+    _reaplicar(
+        db, "020", valores={"tmp_voucher": f"  ({numero}, '2026-02-01', 500.00, '{enlace}')"}
+    )
+
+    vouchers = dict(
+        db.execute(
+            text(
+                "SELECT IdDepositoBancario, HipervinculoVoucher FROM depositosbanco "
+                "WHERE IdDepositoBancario IN (:a, :b)"
+            ),
+            {"a": con_voucher, "b": sin_voucher},
+        )
+        .tuples()
+        .all()
+    )
+    assert vouchers == {con_voucher: enlace, sin_voucher: None}
+    registro = f"deposito {con_voucher} (01-E001-{numero})"
+    assert _bitacora(db, "020") == [("H-09", registro, "HipervinculoVoucher", None, enlace)]
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(
+            db, "020", valores={"tmp_voucher": f"  ({numero}, '2026-02-01', 999.00, '{enlace}')"}
+        )
+    assert "un voucher no corresponde" in str(error.value.orig.args[1])  # type: ignore[union-attr]
+
+
+# ----------------------------------------------------------------------------- 021
+
+
+def test_detraccion_de_las_facturas_anuladas(db: Session) -> None:
+    cliente = f.crear_cliente(db)
+    anulada = f.crear_comprobante(db, id_cliente=cliente)
+    nota = f.crear_comprobante(db, id_cliente=cliente, codigo_sunat="07")
+    f.crear_nota_credito(db, id_nc=nota, id_factura=anulada)
+    _reaplicar(db, "016")
+
+    _reaplicar(db, "021")
+
+    estado, observacion, tipo = db.execute(
+        text(
+            "SELECT d.Estado, d.Observacion, cp.TipoOperacion FROM detracciones d "
+            "JOIN comprobantespago cp USING (IdComprobante) WHERE cp.IdComprobante = :c"
+        ),
+        {"c": anulada},
+    ).one()
+    assert (estado, tipo) == ("NO_APLICA", "1001")
+    assert "anulada" in observacion
+    numero = _numero(db, anulada)
+    assert ("H-02", f"01-E001-{numero}", "Estado", None, "NO_APLICA") in _bitacora(db, "021")
+
+
+def test_una_factura_vigente_sin_detraccion_detiene_la_migracion(db: Session) -> None:
+    f.crear_comprobante(db, id_cliente=f.crear_cliente(db))  # 1 180, vigente y sin detracción
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "021")
+
+    assert "más de S/ 700 sin detracción" in str(error.value.orig.args[1])  # type: ignore[union-attr]
+
+
+# ----------------------------------------------------------------------------- 022
+
+
+def test_tipo_y_detalle_de_las_notas_de_credito(db: Session) -> None:
+    cliente = f.crear_cliente(db)
+    factura = f.crear_comprobante(db, id_cliente=cliente, valor_venta=D("10000.00"))
+    pac = f.entregable(db, "PAC", "GENERAL")
+    f.agregar_concepto(db, factura, orden=1, entregable=pac)
+    motivos = {
+        "ANULACIÓN DE LA OPERACIÓN / FACTURA EMITIDA POR ERROR": ("ANULACION", "01"),
+        "ANULACIÓN POR ERROR EN EL RUC": ("ANULACION", "02"),
+        "DESCUENTO POR ITEM / DESCUENTO": ("DESCUENTO", "05"),
+        "AJUSTES - MONTOS Y/O FECHAS DE PAGO / REPROGRAMACIÓN": ("AJUSTE", "13"),
+    }
+    notas = {}
+    for motivo, (afectacion, _) in motivos.items():
+        nota = f.crear_comprobante(
+            db, id_cliente=cliente, codigo_sunat="07", valor_venta=D("100.00")
+        )
+        f.crear_nota_credito(
+            db,
+            id_nc=nota,
+            id_factura=factura,
+            tipo_afectacion=afectacion,
+            motivo=motivo,
+            montos=[D("118.00")],
+        )
+        notas[motivo] = nota
+
+    _reaplicar(db, "022")
+
+    for motivo, (_, codigo) in motivos.items():
+        nota = notas[motivo]
+        consulta = "SELECT CodigoTipoNota FROM notascredito WHERE IdComprobanteNC = :n"
+        assert _valor(db, consulta, n=nota) == codigo
+        linea = db.execute(
+            text(
+                "SELECT Descripcion, ValorUnitario, UnidadMedida, IdTipoEntregable "
+                "FROM comprobanteconceptos WHERE IdComprobante = :n"
+            ),
+            {"n": nota},
+        ).one()
+        assert tuple(linea) == (motivo, D("100.00"), "ZZ", pac)
+
+
+def test_un_motivo_sin_tipo_de_nota_detiene_la_migracion(db: Session) -> None:
+    cliente = f.crear_cliente(db)
+    factura = f.crear_comprobante(db, id_cliente=cliente)
+    nota = f.crear_comprobante(db, id_cliente=cliente, codigo_sunat="07")
+    f.crear_nota_credito(db, id_nc=nota, id_factura=factura, motivo="TEXTO LIBRE")
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "022")
+
+    assert "no indica el tipo de nota" in str(error.value.orig.args[1])  # type: ignore[union-attr]
+
+
+# ----------------------------------------------------------------------------- 023
+
+
+def test_direcciones_de_los_clientes(db: Session) -> None:
+    con_direcciones = f.crear_cliente(db)
+    antigua = f.crear_direccion(db, con_direcciones, direccion="JR. ANTIGUO 1")
+    reciente = f.crear_direccion(db, con_direcciones, direccion="AV. RECIENTE 2")
+    f.crear_comprobante(db, id_cliente=con_direcciones, id_direccion=antigua)
+    f.crear_comprobante(
+        db, id_cliente=con_direcciones, id_direccion=reciente, fecha=date(2026, 2, 10)
+    )
+    sin_direcciones = f.crear_cliente(db)
+    factura = f.crear_comprobante(db, id_cliente=sin_direcciones, fecha=date(2026, 2, 11))
+    fila = f"  ('01', {_numero(db, factura)}, 'AV. DEL EXCEL 123')"
+
+    _reaplicar(db, "023", valores={"tmp_direccion_excel": fila})
+
+    principales = db.execute(
+        text(
+            "SELECT IdContratante, Direccion FROM contratantedirecciones "
+            "WHERE EsPrincipal = 1 AND IdContratante IN (:a, :b)"
+        ),
+        {"a": con_direcciones, "b": sin_direcciones},
+    ).tuples()
+    assert dict(principales.all()) == {
+        con_direcciones: "AV. RECIENTE 2",
+        sin_direcciones: "AV. DEL EXCEL 123",
+    }
+    enlazada = _valor(
+        db,
+        "SELECT d.Direccion FROM comprobantespago cp JOIN contratantedirecciones d "
+        "ON d.IdDireccion = cp.IdDireccion WHERE cp.IdComprobante = :c",
+        c=factura,
+    )
+    assert enlazada == "AV. DEL EXCEL 123"
+    columnas = sorted(b[2] for b in _bitacora(db, "023"))
+    assert columnas == ["Direccion", "EsPrincipal", "EsPrincipal", "IdDireccion"]
