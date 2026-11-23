@@ -8,10 +8,12 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "cryptography>=46.0",
     "fastapi>=0.141.1",
+    "openpyxl>=3.1.5",
     "pydantic>=2.13",
     "pydantic-settings>=2.15",
     "pyjwt>=2.15.1",
     "pymysql>=1.2.3",
+    "reportlab>=5.1.0",
     "sqlalchemy>=2.0.54,<2.1",
     "uvicorn[standard]>=0.54",
 ]
@@ -24,7 +26,9 @@ dev = [
     "pytest-cov>=7.0",
     "python-dotenv>=1.2.4",
     "ruff>=0.14",
+    "types-openpyxl==3.1.5.20261017",
     "types-pymysql>=1.2.4.20261116",
+    "types-reportlab==5.1.0.20261104",
 ]
 
 [tool.uv]
