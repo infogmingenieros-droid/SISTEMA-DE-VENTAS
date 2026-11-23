@@ -158,21 +158,37 @@ def agregar_concepto(
     cantidad: Decimal = Decimal("1"),
     valor_unitario: Decimal = Decimal("1000.00"),
     clasificacion: str | None = "PAC",
+    entregable: int | None = None,
 ) -> int:
     return _insertar(
         db,
         """
         INSERT INTO comprobanteconceptos
-            (IdComprobante, OrdenDetalle, ClasificacionServicio, Descripcion,
+            (IdComprobante, OrdenDetalle, ClasificacionServicio, IdTipoEntregable, Descripcion,
              Cantidad, UnidadMedida, ValorUnitario)
-        VALUES (:c, :o, :cl, :d, :q, 'ZZ', :v)
+        VALUES (:c, :o, :cl, :e, :d, :q, 'ZZ', :v)
         """,
         c=id_comprobante,
         o=orden,
         cl=clasificacion,
+        e=entregable,
         d=descripcion,
         q=cantidad,
         v=valor_unitario,
+    )
+
+
+def entregable(db: Session, linea: str, codigo: str) -> int:
+    """Id de un tipo de entregable del catálogo sembrado (migración 003)."""
+    return int(
+        db.execute(
+            text(
+                "SELECT e.IdTipoEntregable FROM cat_tipo_entregable e "
+                "JOIN cat_linea_servicio l ON l.IdLineaServicio = e.IdLineaServicio "
+                "WHERE l.Codigo = :l AND e.Codigo = :c"
+            ),
+            {"l": linea, "c": codigo},
+        ).scalar_one()
     )
 
 
@@ -252,15 +268,17 @@ def registrar_pago(
     monto: Decimal,
     fecha: date,
     banco: int = 1,
+    moneda: str = "PEN",
 ) -> int:
-    """Depósito bancario aplicado a una factura (en su moneda, soles)."""
+    """Depósito bancario aplicado a una factura, en la moneda de la factura."""
     id_deposito = _insertar(
         db,
         "INSERT INTO depositosbanco (IdBanco, FechaAbono, MontoTotalDepositado, Moneda, Canal) "
-        "VALUES (:b, :f, :m, 'PEN', 'TRANSFERENCIA')",
+        "VALUES (:b, :f, :m, :mo, 'TRANSFERENCIA')",
         b=banco,
         f=fecha,
         m=monto,
+        mo=moneda,
     )
     _insertar(
         db,
