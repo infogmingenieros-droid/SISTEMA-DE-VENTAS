@@ -5,12 +5,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import salud
 from app.api.v1 import (
+    ajustes,
     auditoria,
     autenticacion,
     borradores,
     catalogo,
     clientes,
+    cobranzas,
     comprobantes,
+    conciliacion,
     detracciones,
     parametros,
     proyectos,
@@ -83,4 +86,7 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.include_router(borradores.router, prefix="/api/v1")
     app.include_router(comprobantes.router, prefix="/api/v1")
     app.include_router(detracciones.router, prefix="/api/v1")
+    app.include_router(cobranzas.router, prefix="/api/v1")
+    app.include_router(ajustes.router, prefix="/api/v1")
+    app.include_router(conciliacion.router, prefix="/api/v1")
     return app

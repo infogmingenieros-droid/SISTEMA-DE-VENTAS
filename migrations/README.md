@@ -55,6 +55,7 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 011 | Facturación: borradores (`fac_borrador` y detalle), copia de los datos del adquirente y enlaces XML/CDR en el comprobante, cuotas de facturas al crédito (`comprobante_cuota`) y tipo de nota de crédito del catálogo SUNAT 09. |
 | 012 | Nota de crédito tipo 13 (ajuste de montos y/o fechas de pago): solo sobre facturas al crédito, con importe 0.00 y su propio cronograma de cuotas. |
 | 013 | Detracciones: monto depositado, depositante (cliente o GM, autodetracción), constancia única y fecha validada; extracto de la cuenta de detracciones (`tes_movimiento_detraccion`) y feriados (`par_feriado`, 2024-2027) para los plazos. |
+| 014 | Cobranzas: depósitos con anulación (sin borrado) y número de operación único entre vigentes; quién aplicó cada pago; ajustes de saldo con naturaleza (faltante o excedente) y ciclo de aprobación; abonos de los estados de cuenta bancarios (`tes_movimiento_bancario`) para la conciliación. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 

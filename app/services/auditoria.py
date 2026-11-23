@@ -40,6 +40,12 @@ class Accion(StrEnum):
     CONCILIAR = "CONCILIAR"
     DESCONCILIAR = "DESCONCILIAR"
     ELIMINAR = "ELIMINAR"
+    ANULAR = "ANULAR"
+    APLICAR = "APLICAR"
+    REVERTIR = "REVERTIR"
+    APROBAR = "APROBAR"
+    RECHAZAR = "RECHAZAR"
+    EXCLUIR = "EXCLUIR"
 
 
 class Entidad(StrEnum):
@@ -61,6 +67,10 @@ class Entidad(StrEnum):
     DETRACCION = "detraccion"
     MOVIMIENTO_DETRACCION = "movimiento_detraccion"
     FERIADO = "feriado"
+    DEPOSITO = "deposito"
+    APLICACION_PAGO = "aplicacion_pago"
+    AJUSTE_SALDO = "ajuste_saldo"
+    MOVIMIENTO_BANCARIO = "movimiento_bancario"
 
 
 @dataclass(frozen=True)

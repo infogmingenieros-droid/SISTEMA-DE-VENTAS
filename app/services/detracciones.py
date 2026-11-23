@@ -27,7 +27,7 @@ from app.dominio.plazos import Vencimiento, fecha_de_pago_total, vencimiento_det
 from app.models.comprobante import Comprobante, TipoComprobante
 from app.models.contratante import Contratante
 from app.models.detraccion import Detraccion
-from app.models.parametros import FeriadoDB, ParametroDB
+from app.models.parametros import FeriadoDB
 from app.models.referencia import EmpresaEmisoraDB
 from app.models.tesoreria import CuentaEmpresaDB, MovimientoDetraccionDB
 from app.services import parametros as tasas
@@ -60,16 +60,11 @@ class DetalleDetraccion:
     conciliada: bool
 
 
-def _parametro(db: Session, codigo: str) -> Decimal:
-    parametro = db.get(ParametroDB, codigo)
-    return parametro.valor if parametro is not None else Decimal("0")
-
-
 def contexto(db: Session) -> Contexto:
     return Contexto(
         hoy=hoy_peru(),
         feriados=frozenset(db.scalars(select(FeriadoDB.fecha))),
-        tolerancias={m: _parametro(db, f"TOLERANCIA_CONTABILIDAD_{m}") for m in ("PEN", "USD")},
+        tolerancias=saldos.tolerancias(db),
     )
 
 
@@ -93,7 +88,7 @@ def armar(
     pagado = sum((p.monto for p in pagos), Decimal("0.00"))
     plazo: Vencimiento | None = None
     if detraccion.estado in PENDIENTES:
-        con_fecha = [(p.fecha, p.monto) for p in pagos if p.fecha is not None]
+        con_fecha = [(p.fecha, p.monto) for p in pagos]
         plazo = vencimiento_detraccion(
             fecha_emision=factura.fecha_emision,
             primer_pago=min((f for f, _ in con_fecha), default=None),
