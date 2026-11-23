@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación, detracciones, cobranzas, cuentas por cobrar y reportes. Siguiente: migración histórica.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación, detracciones, cobranzas, cuentas por cobrar y reportes. En curso: migración histórica (correcciones exactas aplicadas).
 
 ## Stack
 

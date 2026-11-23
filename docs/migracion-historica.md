@@ -4,6 +4,28 @@ Registro de las inconsistencias detectadas en los datos históricos (base `gming
 
 Mientras tanto, los datos históricos **no se modifican**. Las reglas nuevas del sistema (triggers, restricciones y validaciones de la API) rigen para los registros nuevos o modificados. Cada corrección se aplicará con una migración numerada, revisable y auditada.
 
+## Avance de la Fase 9
+
+Cada corrección es una migración numerada con verificaciones: si los datos no son los esperados, la migración falla y no aplica nada. Cada valor cambiado queda en la bitácora inmutable `sis_correccion_historica`, con su valor anterior y el nuevo, la migración y el hallazgo; con ella cualquier corrección se puede auditar o revertir.
+
+Decisiones de Eleazar (2026-11-22):
+- Los datos que vienen del Excel se cargan con migraciones versionadas.
+- La base de producción está congelada, así que la copia de desarrollo está al día.
+- Las 71 diferencias dentro de la tolerancia se cierran con una sola migración, con la conformidad de Contabilidad.
+- Los seis textos ambiguos del catálogo y el proyecto 38 se clasifican como se indica abajo.
+
+| Entrega | Migración | Hallazgo | Resultado en la base de desarrollo |
+|---|---|---|---|
+| 1 | 015 | — | Bitácora `sis_correccion_historica` y verificación `sis_exigir`. |
+| 1 | 016 | H-15 | Emisor GM en los 402 comprobantes. |
+| 1 | 016 | H-03 | Tipo de operación en 285 facturas: 209 con 1001 y 76 con 0101. Las 39 facturas de H-02 lo reciben en la entrega 2. |
+| 1 | 016 | H-17 | Unidad de medida en los 324 conceptos: ZZ, y NIU en las 4 ventas de activo. |
+| 1 | 017 | H-23 | Código, porcentaje y monto de las 34 detracciones por depositar; S/ 26,079 de monto completado en 25. |
+| 1 | 018 | Catálogo | 320 conceptos con su entregable (las 4 ventas de activo no llevan). |
+| 1 | 019 | H-13 | Línea de servicio en 70 de los 72 proyectos (los otros 2 solo tienen ventas de activo). |
+
+Para la revisión de Contabilidad: E001-83, E001-99 y E001-285 no superan S/ 700, pero su detracción figura pendiente o no ubicada. Su monto se calculó con la misma regla que la API. Hay que confirmar si la detracción procede, lo que ocurre si la operación total (el contrato) supera S/ 700.
+
 ## Comprobantes y tasas
 
 | # | Hallazgo | Corrección prevista |
@@ -56,6 +78,11 @@ El texto libre histórico (49 variantes) se reclasifica a `IdTipoEntregable` y l
 | `PAC-PTE.001` | Código de Propuesta Técnica Económica digitado por error; el entregable real es un informe de campo | PAC / INFORME_CAMPO |
 | `VENTA ACTIVO` | Venta de un activo de la empresa: no es un servicio | Sin entregable; tipo de operación 0101 |
 | Variantes con errores de escritura (`SUPERVISON TECNICA`, `CONSERVACION-VIAL`, `PAC-EXPE.INDIVIDUAL`, etc.) | Corresponden a su forma correcta | Al entregable equivalente |
+| `PAC - EIA-SD`, `PAC-EIA`, `EIA-PAC`, `PAC-IGA` | PAC con un componente ambiental (decisión de Eleazar) | PAC / GENERAL |
+| `IGA-GESTION SOCIAL` | Gestión social (decisión de Eleazar) | SOCIAL / GESTION_SOCIAL |
+| `PROPT.TECNICA` (22, proyectos 4, 7, 47, 57 y 58) | Sin otras facturas de las cuales tomar la línea (decisión de Eleazar) | PAC / PROPUESTA_TECNICA |
+
+La reclasificación completa de los 49 textos está en la migración 018. El texto original se conserva en `ClasificacionServicio`, y cada asignación figura en la bitácora. La línea de cada proyecto (migración 019) es la de mayor importe facturado; en el único empate, el proyecto 38 (PAC y Social por S/ 17,000 cada una), Eleazar eligió PAC.
 
 ## Maestros
 
