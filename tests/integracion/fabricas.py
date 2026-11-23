@@ -273,6 +273,72 @@ def registrar_pago(
     return id_deposito
 
 
+# ----------------------------------------------------------------------------- cobranzas
+
+
+def crear_cuenta_empresa(
+    db: Session,
+    *,
+    banco: int = 1,
+    moneda: str = "PEN",
+    tipo: str = "CORRIENTE",
+    numero: str | None = None,
+    activa: bool = True,
+) -> int:
+    """Cuenta bancaria de GM (por defecto, corriente del BCP en soles)."""
+    return _insertar(
+        db,
+        "INSERT INTO tes_cuenta_empresa (IdBanco, Moneda, TipoCuenta, NumeroCuenta, Activa) "
+        "VALUES (:b, :m, :t, :n, :a)",
+        b=banco,
+        m=moneda,
+        t=tipo,
+        n=numero or f"193-{_siguiente():07d}-0-01",
+        a=activa,
+    )
+
+
+def crear_deposito_historico(
+    db: Session, *, monto: Decimal, fecha: date, banco: int = 1, moneda: str = "PEN"
+) -> int:
+    """Depósito como los históricos: sin cuenta, canal ni número de operación (H-09)."""
+    return _insertar(
+        db,
+        "INSERT INTO depositosbanco (IdBanco, FechaAbono, MontoTotalDepositado, Moneda) "
+        "VALUES (:b, :f, :m, :mo)",
+        b=banco,
+        f=fecha,
+        m=monto,
+        mo=moneda,
+    )
+
+
+def crear_ajuste(
+    db: Session,
+    id_factura: int,
+    *,
+    monto: Decimal,
+    naturaleza: str = "FALTANTE",
+    estado: str = "APROBADA",
+    tipo: str = "REDONDEO",
+    fecha: date | None = None,
+) -> int:
+    """Ajuste de saldo registrado directamente (sin pasar por la aprobación de la API)."""
+    return _insertar(
+        db,
+        "INSERT INTO regularizacionesfactura "
+        "(IdComprobante, TipoRegularizacion, Naturaleza, MontoRegularizado, "
+        " FechaRegularizacion, Observacion, Estado) "
+        "VALUES (:c, :t, :n, :m, :f, 'Ajuste de prueba', :e)",
+        c=id_factura,
+        t=tipo,
+        n=naturaleza,
+        m=monto,
+        f=fecha,
+        e=estado,
+    )
+
+
 # ----------------------------------------------------------------------------- identidad
 
 CLAVE_PRUEBAS = "Clave-Prueba-Segura-2026"  # solo existe en la base de pruebas
