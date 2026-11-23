@@ -4,7 +4,7 @@ API REST del sistema de ventas y facturación de **GM Ingenieros y Consultores S
 
 Cubre proyectos y contratos, comprobantes (facturas `01` y notas de crédito `07`), detracciones (SPOT), cobranzas y conciliación con estados de cuenta bancarios, cuentas por cobrar y reportes gerenciales y de experiencia de la empresa.
 
-> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación, detracciones y cobranzas. Siguiente: cuentas por cobrar y reportes.
+> **Estado:** en evolución de API de solo lectura a sistema transaccional completo. Completado: plataforma, identidad, permisos, auditoría, saneamiento del esquema, maestros, facturación, detracciones, cobranzas, cuentas por cobrar y reportes. Siguiente: migración histórica.
 
 ## Stack
 
@@ -173,6 +173,25 @@ La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas 
 
   El resto queda por identificar. A mano se concilia con un depósito, se registra el depósito desde el abono o se marca `NO_COBRANZA` (p. ej., una transferencia entre cuentas propias). `GET /cobranzas/conciliacion` resume la cuenta en un periodo.
 
+## Cuentas por cobrar y reportes
+
+Todos los reportes parten del mismo **saldo único** de cada factura (el del estado de cobranza), calculado a una **fecha de corte**: solo cuentan las notas de crédito, los pagos, los ajustes y los depósitos de detracción fechados hasta ese día. Se entregan en JSON o como archivo (`formato=xlsx` o `formato=pdf`).
+
+- **Cuentas por cobrar** (`GET /reportes/cuentas-por-cobrar`): antigüedad de saldos por cliente y por factura en tramos (por vencer, 1-30, 31-60, 61-90, 91-180, 181-360 y más de 360 días).
+  - Las facturas al crédito vencen según su cronograma vigente (la última nota tipo 13 o sus cuotas); al contado, en la emisión.
+  - Los pagos cubren primero las cuotas más antiguas.
+  - Los pagos de más se informan aparte.
+- **Estado de cuenta** (`GET /reportes/estado-de-cuenta`): la cuenta corriente del cliente en una moneda, con saldo inicial y saldo acumulado.
+  - Cargos: las facturas.
+  - Abonos: las notas de crédito, la detracción que depositó el cliente, los pagos y los ajustes.
+  - El saldo final incluye la detracción que el cliente aún debe depositar en el Banco de la Nación, y se informa aparte.
+- **Experiencia del postor en la especialidad** (`GET /reportes/experiencia`): los comprobantes de pago que acreditan experiencia para las licitaciones (Ley 32069), con los datos del anexo de experiencia de las bases estándar.
+  - Datos de cada comprobante: cliente, objeto, contrato u O/S, fechas del comprobante, de la cancelación y de la conformidad, consorcio y porcentaje, moneda, importe, tipo de cambio, monto en soles y monto facturado acumulado.
+  - Acreditación de la cancelación: los depósitos y la constancia de detracción.
+  - Por línea de servicio o entregable, solo cuenta la parte de los conceptos de esa especialidad.
+  - Por defecto incluye solo los comprobantes cancelados de los últimos 15 años. `orden=MONTO&limite=20` arma las 20 contrataciones de mayor monto.
+- **Resumen gerencial** (`GET /reportes/resumen-gerencial`): facturación, notas de crédito y cobranza del año por mes, valor de venta por línea de servicio, cobranza por banco, cuentas por cobrar y alertas de detracciones.
+
 ## Módulos de la API (v1)
 
 | Módulo | Rutas | Permisos |
@@ -192,6 +211,8 @@ La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas 
 | Feriados | `/feriados` | lectura con sesión / `parametros:gestionar` |
 | Cobranzas | `/cobranzas/depositos`, `/cobranzas/depositos/{id}/aplicaciones`, `/cobranzas/depositos/{id}/anular`, `/cobranzas/aplicaciones/{id}/revertir`, `/cobranzas/facturas` | `cobranzas:leer` / `cobranzas:registrar` |
 | Ajustes de saldo | `/cobranzas/ajustes`, `/cobranzas/ajustes/{id}/aprobar`, `/rechazar`, `/anular` | `cobranzas:leer` / `cobranzas:registrar` / `ajustes:aprobar_menor` / `ajustes:aprobar_mayor` |
+| Reportes | `/reportes/cuentas-por-cobrar`, `/reportes/estado-de-cuenta` (JSON, Excel o PDF) | `reportes:leer` |
+| Reportes gerenciales | `/reportes/experiencia`, `/reportes/resumen-gerencial` (JSON, Excel o PDF) | `reportes:gerenciales` |
 | Conciliación bancaria | `/cobranzas/movimientos`, `/cobranzas/movimientos/reprocesar`, `/cobranzas/movimientos/{id}/conciliar`, `/registrar-deposito`, `/excluir`, `/reabrir`, `/cobranzas/conciliacion` | `cobranzas:leer` / `conciliacion:gestionar` |
 
 Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`). Las ediciones usan `PATCH` parcial: solo cambian los campos enviados, y los obligatorios no aceptan `null`. Los maestros no se borran: se desactivan. Toda alta o cambio queda en la auditoría con los valores anteriores y nuevos.

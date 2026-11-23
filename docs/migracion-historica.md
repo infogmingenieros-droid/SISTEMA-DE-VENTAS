@@ -33,7 +33,7 @@ Mientras tanto, los datos históricos **no se modifican**. Las reglas nuevas del
 
 | # | Hallazgo | Corrección prevista |
 |---|---|---|
-| H-07 | Un depósito tiene fecha 15/11/2028; lo más probable es que sea 2018. | Corregir la fecha con sustento (voucher o estado de cuenta). |
+| H-07 | Un depósito tiene fecha 15/11/2028; lo más probable es que sea 2018. Paga la factura E001-44 (S/ 4,830.61), que por eso figura pendiente en los reportes con fecha de corte hasta que se corrija. | Corregir la fecha con sustento (voucher o estado de cuenta). |
 | H-08 | 41 depósitos tienen fecha anterior a la emisión de su factura (37 facturas): 35 dentro de los 30 días previos, que pueden ser pagos recibidos antes de emitir el comprobante, y 6 con más de 30 días (hasta 486), probablemente errores de fecha. | Revisar contra los estados de cuenta. El sistema no bloquea este caso en datos nuevos: puede tratarse de un pago anticipado. |
 | H-09 | Los 283 depósitos tienen vacíos el número de operación, el canal, la cuenta de destino y el voucher. | Completar desde el Excel (unos 260 enlaces a vouchers) y los estados de cuenta. |
 | H-10 | Hay sobrepagos (E001-34, E001-77 y E001-83, entre otros). La factura E001-83 compensa a la E001-76 (indicado por Gerencia). Con el saldo de la Fase 7, 6 facturas superan la tolerancia por S/ 8,908.41 en total: E001-34, E001-76, E001-77 (S/ 5,899.00, el mayor), E001-83, E001-246 y E001-301. | Registrar la compensación como ajuste de saldo (COMPENSACION, aprobado por Gerencia) y revisar los demás sobrepagos. |
@@ -41,6 +41,8 @@ Mientras tanto, los datos históricos **no se modifican**. Las reglas nuevas del
 | H-24 | Dos depósitos tienen saldo sin aplicar (S/ 3,240.60 en total). | Aplicarlo a la factura que corresponda o registrar su destino (devolución o compensación). |
 | H-25 | La única regularización histórica (LIQUIDACION, S/ 21,636.27) no tiene fecha, documento de sustento ni aprobador. La migración 014 la dejó APROBADA. | Completar la fecha y el enlace al documento de liquidación. |
 | H-26 | Ningún depósito histórico tiene cuenta de destino ni número de operación (H-09), así que solo se pueden conciliar por fecha y monto. | Importar los estados de cuenta de BCP y BBVA: la conciliación completa la cuenta y el número de operación de cada depósito conciliado. |
+| H-27 | Validación de la Fase 8 contra el Excel de control. Están las mismas 324 facturas y el total coincide en 323; en 14 la diferencia es de un céntimo de IGV. Hay dos errores en el Excel: en E001-87 la celda de IGV repite el valor de venta (el total correcto es S/ 7,210.64) y la fecha de E001-255 es «#VALUE!». Con eso, la facturación por año coincide en todos los años. | Corregir las dos celdas del Excel y revisar los céntimos contra el XML de cada comprobante. |
+| H-28 | El estado de pago coincide con el Excel en 302 de 324 facturas, y 9 no tienen estado en el Excel. Las 13 restantes se explican así: 6 ya están marcadas en el Excel como pendientes o por revisar (E001-144, -168, -200, -262, -269 y -300); E001-212 no tiene fila de detracción (H-02); E001-67 y E001-245 dicen PAGADO, pero el saldo del propio Excel coincide con el del sistema (S/ 800.00 y S/ 77.00); en E001-109 y E001-116 faltan pagos en la base; E001-141 debe S/ 6.19, sobre la tolerancia; y E001-145 está marcada NO UBICADO aunque tiene su pago registrado. | Revisar cada una con Contabilidad: registrar los pagos que falten o los ajustes de saldo que correspondan. |
 
 ## Catálogo de servicios (`comprobanteconceptos.ClasificacionServicio`)
 
