@@ -10,6 +10,7 @@ from app.api.v1 import (
     borradores,
     catalogo,
     clientes,
+    cobranzas,
     comprobantes,
     detracciones,
     parametros,
@@ -83,4 +84,5 @@ def crear_app(config: Settings = settings) -> FastAPI:
     app.include_router(borradores.router, prefix="/api/v1")
     app.include_router(comprobantes.router, prefix="/api/v1")
     app.include_router(detracciones.router, prefix="/api/v1")
+    app.include_router(cobranzas.router, prefix="/api/v1")
     return app
