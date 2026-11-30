@@ -2,11 +2,13 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field
 
-from app.schemas.comun import CambiosParciales, Enlace, FechaHoraUTC
+from app.schemas.comun import CambiosParciales, Enlace, FechaHoraUTC, Texto500
+
+EstadoCobranza = Literal["SIN_PAGO", "PARCIAL", "PAGADA", "SOBREPAGADA", "ANULADA"]
 
 
 def numero_comprobante(serie: str, correlativo: int) -> str:
@@ -36,6 +38,12 @@ class ComprobanteResumen(_ConNumero):
     igv: Decimal | None
     total: Decimal | None
     moneda: str
+    descripcion: str | None = Field(
+        default=None, description="Primera línea del comprobante; «(+N)» si tiene más."
+    )
+    estado_cobranza: EstadoCobranza | None = Field(
+        default=None, description="Solo facturas: estado según su saldo único (Cobranzas)."
+    )
 
 
 class TipoComprobanteResumen(BaseModel):
@@ -147,9 +155,39 @@ class ComprobanteDetalle(ComprobanteResumen):
     notas_credito: list[ComprobanteVinculado] = Field(
         default_factory=list, description="En una factura: las notas de crédito que la modifican."
     )
+    bloqueos: list[str] = Field(
+        default_factory=list,
+        description="Lo que impide corregir o eliminar el registro (pagos, notas, ajustes, "
+        "detracción registrada, borradores en curso). Vacío: se puede corregir o eliminar.",
+    )
+    id_borrador_correccion: int | None = Field(
+        default=None, description="Borrador de corrección en curso, si lo hay."
+    )
 
 
 class EnlacesActualizar(CambiosParciales):
     pdf: Enlace | None = None
     xml: Enlace | None = None
     cdr: Enlace | None = None
+
+
+class ComprobanteCambios(CambiosParciales):
+    """Datos internos del registro: no alteran lo declarado a SUNAT."""
+
+    id_proyecto: int | None = Field(default=None, ge=1)
+    id_contrato: int | None = Field(
+        default=None,
+        ge=1,
+        description="Si cambia el proyecto y no se indica, el contrato del proyecto anterior "
+        "se quita.",
+    )
+    observacion: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+        | None
+    ) = None
+
+
+class Motivo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    motivo: Texto500

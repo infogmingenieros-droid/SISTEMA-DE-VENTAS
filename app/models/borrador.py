@@ -37,6 +37,10 @@ class BorradorDB(Base):
     id_comprobante: Mapped[int | None] = mapped_column(
         "IdComprobante", ForeignKey("comprobantespago.IdComprobante")
     )
+    id_comprobante_corregido: Mapped[int | None] = mapped_column(
+        "IdComprobanteCorregido", ForeignKey("comprobantespago.IdComprobante")
+    )
+    motivo_correccion: Mapped[str | None] = mapped_column("MotivoCorreccion", String(500))
     creado_por: Mapped[int] = mapped_column("CreadoPor", ForeignKey("iam_usuario.IdUsuario"))
     creado_en: Mapped[datetime] = mapped_column("CreadoEn", DateTime(), default=ahora_utc)
     actualizado_por: Mapped[int | None] = mapped_column(

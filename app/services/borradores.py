@@ -1,5 +1,9 @@
 """Borradores de facturas y notas de crédito.
 
+Un borrador también puede ser la corrección de un comprobante registrado
+(`IdComprobanteCorregido`): al emitirse lo reemplaza conservando su serie y número
+(ver `services.comprobantes` y `services.emision`).
+
 Un borrador se prepara (Ventas, Contabilidad) y se emite (Contabilidad). Mientras está
 en BORRADOR se puede reemplazar o descartar; emitido o descartado ya no cambia.
 
@@ -81,6 +85,7 @@ class DetalleBorrador:
     cuotas: list[BorradorCuotaDB]
     facturas: list[FacturaReferida]
     calculo: Calculado | None
+    corregido: Comprobante | None = None  # registro que reemplazará al emitirse
 
 
 def codigo_de_tipo(db: Session, id_tipo: int) -> str:
@@ -226,6 +231,11 @@ def detalle(db: Session, id_borrador: int) -> DetalleBorrador:
         cuotas=cuotas_de(db, id_borrador),
         facturas=_facturas_referidas(db, referencias_de(db, id_borrador)),
         calculo=calculo,
+        corregido=(
+            db.get(Comprobante, borrador.id_comprobante_corregido)
+            if borrador.id_comprobante_corregido is not None
+            else None
+        ),
     )
 
 
@@ -360,7 +370,8 @@ def credito_disponible(db: Session, id_factura: int, *, excepto_nc: int | None =
     return total - Decimal(db.scalar(consulta) or 0)
 
 
-def esta_anulada(db: Session, id_factura: int) -> bool:
+def esta_anulada(db: Session, id_factura: int, *, excepto_nc: int | None = None) -> bool:
+    """Si una nota de anulación la afecta (sin contar la nota que se está corrigiendo)."""
     consulta = (
         select(func.count())
         .select_from(NotaCreditoReferencia)
@@ -370,6 +381,8 @@ def esta_anulada(db: Session, id_factura: int) -> bool:
             NotaCredito.tipo_afectacion == "ANULACION",
         )
     )
+    if excepto_nc is not None:
+        consulta = consulta.where(NotaCreditoReferencia.id_comprobante_nc != excepto_nc)
     return bool(db.scalar(consulta))
 
 
@@ -396,8 +409,13 @@ def _validar_ajuste_de_cuotas(
         )
 
 
-def facturas_de_la_nota(db: Session, datos: NotaCreditoBorrador) -> list[Comprobante]:
-    """Valida las facturas que modificará una nota y las devuelve en orden."""
+def facturas_de_la_nota(
+    db: Session, datos: NotaCreditoBorrador, *, excepto_nc: int | None = None
+) -> list[Comprobante]:
+    """Valida las facturas que modificará una nota y las devuelve en orden.
+
+    `excepto_nc`: en la corrección de una nota, la nota original no cuenta como anulación.
+    """
     ids = [f.id_factura for f in datos.facturas]
     if len(set(ids)) != len(ids):
         raise ReglaNegocio("Una factura figura más de una vez.", codigo="FACTURA_REPETIDA")
@@ -409,7 +427,7 @@ def facturas_de_la_nota(db: Session, datos: NotaCreditoBorrador) -> list[Comprob
                 f"El comprobante {id_factura} no es una factura emitida.",
                 codigo="FACTURA_INEXISTENTE",
             )
-        if esta_anulada(db, id_factura):
+        if esta_anulada(db, id_factura, excepto_nc=excepto_nc):
             raise ReglaNegocio(
                 f"La factura {numero_comprobante(factura.serie, factura.correlativo)} ya está "
                 "anulada.",
@@ -517,7 +535,7 @@ def _aplicar_factura(db: Session, borrador: BorradorDB, datos: FacturaBorrador) 
 
 
 def _aplicar_nota(db: Session, borrador: BorradorDB, datos: NotaCreditoBorrador) -> None:
-    facturas = facturas_de_la_nota(db, datos)
+    facturas = facturas_de_la_nota(db, datos, excepto_nc=borrador.id_comprobante_corregido)
     primera = facturas[0]
     validar_cliente(db, primera.id_contratante)
     conceptos: Sequence[ConceptoEntrada | ComprobanteConcepto] = datos.conceptos

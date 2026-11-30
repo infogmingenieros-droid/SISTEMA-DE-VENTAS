@@ -14,6 +14,9 @@ un año equivocado.
 GM emite en el portal de SUNAT (SEE-SOL) con la serie E001: el número asignado aquí es el
 que el portal asigna a continuación; si no coincidiera, la numeración sin saltos lo
 evidencia y obliga a registrar el faltante.
+
+Corrección: si el borrador corrige un registro, en la misma transacción se retira el
+registro original y el nuevo toma su serie, número y (salvo que se indique otra) su fecha.
 """
 
 from dataclasses import dataclass
@@ -40,6 +43,7 @@ from app.models.facturacion import SerieDB
 from app.models.notacredito import NotaCredito, NotaCreditoReferencia
 from app.models.referencia import EmpresaEmisoraDB
 from app.schemas.comprobante import numero_comprobante
+from app.services import comprobantes as registro
 from app.services.auditoria import Accion, Actor, Entidad, registrar
 from app.services.borradores import (
     FACTURA,
@@ -252,6 +256,28 @@ def _validar_nuevo_cronograma(
 # ----------------------------------------------------------------------------- emisión
 
 
+def _original_a_corregir(
+    db: Session, borrador: BorradorDB, serie: str | None, correlativo: int | None
+) -> Comprobante | None:
+    """El registro que reemplaza una corrección, ya verificado y bloqueado."""
+    if borrador.id_comprobante_corregido is None:
+        return None
+    original = db.get(Comprobante, borrador.id_comprobante_corregido, with_for_update=True)
+    if original is None:  # pragma: no cover - la FK lo impide
+        raise ReglaNegocio(
+            "El comprobante que se corrige ya no existe.", codigo="CORRECCION_SIN_ORIGINAL"
+        )
+    numero = numero_comprobante(original.serie, original.correlativo)
+    if (serie is not None and serie != original.serie) or (
+        correlativo is not None and correlativo != original.correlativo
+    ):
+        raise ReglaNegocio(
+            f"La corrección conserva el número {numero}.", codigo="NUMERO_DE_CORRECCION"
+        )
+    registro.exigir_sin_bloqueos(db, original, excepto_borrador=borrador.id_borrador)
+    return original
+
+
 def _validar_contenido(
     db: Session, borrador: BorradorDB, conceptos: list[BorradorConceptoDB], es_factura: bool
 ) -> tuple[Any, Any]:
@@ -291,9 +317,22 @@ def emitir(
             "Emitir una anulación requiere el permiso comprobantes:anular.",
             codigo="PERMISO_DENEGADO",
         )
+    original = _original_a_corregir(db, borrador, serie, correlativo)
+    if original is not None:
+        serie, correlativo = original.serie, original.correlativo
+        fecha_emision = fecha_emision or original.fecha_emision
     fecha = fecha_emision or hoy_peru()
     conceptos = conceptos_de(db, id_borrador)
     cliente, direccion = _validar_contenido(db, borrador, conceptos, es_factura)
+
+    reemplazado: dict[str, Any] | None = None
+    if original is not None:
+        reemplazado = registro.instantanea(db, original)
+        registro.retirar_registro(
+            db,
+            original,
+            motivo=f"Reemplazado por la corrección emitida desde el borrador {id_borrador}.",
+        )
 
     serie_db = _serie_para(db, borrador.id_tipo_comprobante, serie)
     numero = _numero_y_fecha(db, serie_db, correlativo, fecha)
@@ -436,10 +475,12 @@ def emitir(
     registrar(
         db,
         actor,
-        accion=Accion.EMITIR,
+        accion=Accion.EMITIR if reemplazado is None else Accion.CORREGIR,
         entidad=Entidad.COMPROBANTE,
         id_entidad=comprobante.id_comprobante,
+        antes=reemplazado,
         despues={
+            **({"motivo_correccion": borrador.motivo_correccion} if reemplazado else {}),
             "numero": texto_numero,
             "tipo": "FACTURA" if es_factura else "NOTA_CREDITO",
             "id_borrador": id_borrador,

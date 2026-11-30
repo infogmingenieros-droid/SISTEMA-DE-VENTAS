@@ -65,6 +65,7 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 021 | Histórico: detracción de las 39 facturas sin ella y su tipo de operación (H-02, H-03). |
 | 022 | Histórico: tipo de nota SUNAT y línea de detalle de las 78 notas de crédito (H-19). |
 | 023 | Histórico: dirección principal de los clientes y dirección faltante tomada del Excel (H-12). |
+| 024 | Corrección del registro de un comprobante: el borrador guarda el comprobante que reemplazará al emitirse (`IdComprobanteCorregido`) y el motivo. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 

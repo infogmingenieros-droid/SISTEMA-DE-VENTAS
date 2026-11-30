@@ -176,6 +176,26 @@ class Calculo(BaseModel):
     )
 
 
+class CorreccionDelBorrador(BaseModel):
+    """El borrador corrige un comprobante registrado: al emitirse lo reemplaza."""
+
+    id_comprobante: int | None = Field(
+        description="Registro que se reemplazará (null cuando la corrección ya se emitió)."
+    )
+    numero_comprobante: str | None = Field(description="Número que conserva la corrección.")
+    fecha_emision: date | None = Field(
+        description="Fecha del registro original: la de la corrección, salvo que se cambie."
+    )
+    motivo: str
+
+
+class CorreccionEntrada(BaseModel):
+    model_config = _SIN_EXTRAS
+
+    id_comprobante: int = Field(ge=1)
+    motivo: Texto500
+
+
 class ClienteDelBorrador(BaseModel):
     id_contratante: int
     nombre_empresa: str
@@ -210,6 +230,9 @@ class BorradorSalida(BaseModel):
     actualizado_en: FechaHoraUTC | None
     cerrado_en: FechaHoraUTC | None
     motivo_descarte: str | None
+    correccion: CorreccionDelBorrador | None = Field(
+        default=None, description="Solo si el borrador corrige un comprobante registrado."
+    )
 
 
 class BorradorResumen(BaseModel):
@@ -221,3 +244,6 @@ class BorradorResumen(BaseModel):
     total_estimado: Decimal
     id_comprobante: int | None
     creado_en: FechaHoraUTC
+    correccion_de: str | None = Field(
+        default=None, description="Número del comprobante que corrige, si es una corrección."
+    )

@@ -69,7 +69,24 @@ def listar_comprobantes(
     desplazamiento: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Más recientes primero. `hasta` es inclusive."""
-    consulta = _base_select()
+    primera_linea = (
+        select(ComprobanteConcepto.descripcion)
+        .where(ComprobanteConcepto.id_comprobante == Comprobante.id_comprobante)
+        .order_by(ComprobanteConcepto.orden_detalle, ComprobanteConcepto.id_comprobante_concepto)
+        .limit(1)
+        .correlate(Comprobante)
+        .scalar_subquery()
+    )
+    lineas = (
+        select(func.count())
+        .select_from(ComprobanteConcepto)
+        .where(ComprobanteConcepto.id_comprobante == Comprobante.id_comprobante)
+        .correlate(Comprobante)
+        .scalar_subquery()
+    )
+    consulta = _base_select().add_columns(
+        primera_linea.label("primera_linea"), lineas.label("lineas")
+    )
     if tipo is not None:
         consulta = consulta.where(TipoComprobante.codigo_sunat == tipo)
     if id_contratante is not None:
@@ -88,7 +105,15 @@ def listar_comprobantes(
         .limit(limite)
         .offset(desplazamiento)
     ).mappings()
-    return [dict(f) for f in filas], int(total or 0)
+    return [_con_descripcion(dict(f)) for f in filas], int(total or 0)
+
+
+def _con_descripcion(fila: dict[str, Any]) -> dict[str, Any]:
+    primera, lineas = fila.pop("primera_linea"), int(fila.pop("lineas") or 0)
+    fila["descripcion"] = (
+        None if primera is None else primera if lineas <= 1 else f"{primera} (+{lineas - 1})"
+    )
+    return fila
 
 
 def listar_tipos_comprobante(db: Session) -> list[dict[str, Any]]:

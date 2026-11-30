@@ -1086,3 +1086,312 @@ def test_nota_13_sin_saldo_pendiente(
     respuesta = _emitir(cliente_http, contabilidad, borrador["id_borrador"])
 
     assert respuesta.json()["codigo"] == "SIN_SALDO_PENDIENTE"
+
+
+# ----------------------------------------------------------------------------- registro
+
+
+def _evento(db: Session, accion: str, id_entidad: object) -> EventoAuditoriaDB:
+    evento = db.scalars(
+        select(EventoAuditoriaDB)
+        .where(
+            EventoAuditoriaDB.accion == accion,
+            EventoAuditoriaDB.entidad == "comprobante",
+            EventoAuditoriaDB.id_entidad == str(id_entidad),
+        )
+        .order_by(EventoAuditoriaDB.id_evento.desc())
+    ).first()
+    assert evento is not None
+    return evento
+
+
+def test_listado_con_descripcion_y_estado_de_cobranza(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+
+    respuesta = _enviar(cliente_http, "GET", f"{COMPROBANTES}?tipo=01", ventas)
+
+    assert respuesta.status_code == 200, respuesta.text
+    fila = next(
+        i for i in respuesta.json()["items"] if i["id_comprobante"] == factura["id_comprobante"]
+    )
+    assert fila["descripcion"] == "PAGO 1: Plan de trabajo (+1)"
+    assert fila["estado_cobranza"] == "SIN_PAGO"
+    assert factura["descripcion"] == "PAGO 1: Plan de trabajo (+1)"
+    assert factura["bloqueos"] == []
+    assert factura["id_borrador_correccion"] is None
+
+
+def test_editar_datos_internos_del_registro(
+    db: Session,
+    cliente_http: TestClient,
+    sesion_de: CrearSesion,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    url = f"{COMPROBANTES}/{factura['id_comprobante']}"
+    contrato = _enviar(
+        cliente_http,
+        "POST",
+        f"/api/v1/proyectos/{escenario['proyecto']}/contratos",
+        ventas,
+        {
+            "id_contratante": escenario["cliente"],
+            "numero_documento": "ORDEN DE SERVICIO N.° 245-2026",
+            "objeto": "Plan de afectaciones",
+            "fecha_suscripcion": HOY.isoformat(),
+            "importe_total": "50000.00",
+        },
+    )
+    assert contrato.status_code == 201, contrato.text
+    id_contrato = contrato.json()["id_contrato"]
+
+    con_contrato = _enviar(cliente_http, "PATCH", url, ventas, {"id_contrato": id_contrato})
+    assert con_contrato.status_code == 200, con_contrato.text
+    assert con_contrato.json()["id_contrato"] == id_contrato
+
+    # El proyecto se dividió en dos: la factura pasa al nuevo y el contrato del anterior sale.
+    nuevo = f.crear_proyecto(db, escenario["cliente"], nombre="PAC LIMA - CANTA, TRAMO 2")
+    movida = _enviar(
+        cliente_http, "PATCH", url, ventas, {"id_proyecto": nuevo, "observacion": " Tramo   2 "}
+    )
+
+    assert movida.status_code == 200, movida.text
+    datos = movida.json()
+    assert datos["proyecto"]["id_proyecto"] == nuevo
+    assert datos["id_contrato"] is None
+    assert datos["observacion"] == "Tramo 2"
+    assert datos["total"] == factura["total"]  # lo declarado a SUNAT no cambia
+    evento = _evento(db, "ACTUALIZAR", factura["id_comprobante"])
+    assert evento.despues == {
+        "id_proyecto": nuevo,
+        "id_contrato_proyecto": None,
+        "observacion": "Tramo 2",
+    }
+
+    ajeno = f.crear_proyecto(db, f.crear_cliente(db, nombre="OTRA EMPRESA"))
+    rechazo = _enviar(cliente_http, "PATCH", url, ventas, {"id_proyecto": ajeno})
+    assert rechazo.json()["codigo"] == "PROYECTO_NO_ASOCIADO"
+    sin_proyecto = _enviar(cliente_http, "PATCH", url, ventas, {"id_proyecto": None})
+    assert sin_proyecto.json()["codigo"] == "PROYECTO_REQUERIDO"
+    lector = sesion_de("PRACTICANTE", permisos=("comprobantes:leer",))
+    assert _enviar(cliente_http, "PATCH", url, lector, {"observacion": "x"}).status_code == 403
+
+
+def test_eliminar_un_registro_hecho_por_error(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    borrador = _borrador(cliente_http, ventas, _factura(escenario))
+    factura = _emitir(cliente_http, contabilidad, borrador["id_borrador"]).json()
+    url = f"{COMPROBANTES}/{factura['id_comprobante']}"
+    motivo = {"motivo": "Se registró dos veces"}
+    assert _enviar(cliente_http, "POST", f"{url}/eliminar", ventas, motivo).status_code == 403
+
+    respuesta = _enviar(cliente_http, "POST", f"{url}/eliminar", contabilidad, motivo)
+
+    assert respuesta.status_code == 204, respuesta.text
+    assert _enviar(cliente_http, "GET", url, ventas).status_code == 404
+    origen = _enviar(cliente_http, "GET", f"{BORRADORES}/{borrador['id_borrador']}", ventas)
+    assert origen.json()["estado"] == "DESCARTADO"
+    assert origen.json()["motivo_descarte"] == "Registro eliminado: Se registró dos veces"
+    evento = _evento(db, "ELIMINAR", factura["id_comprobante"])
+    assert evento.antes is not None and evento.antes["numero"] == "E001-00000001"
+    assert evento.despues == motivo
+    # El número quedó libre: el siguiente registro vuelve a tomarlo.
+    otra = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    assert otra["numero_comprobante"] == "E001-00000001"
+
+
+def test_no_se_corrige_ni_elimina_un_registro_con_pagos(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    f.registrar_pago(db, factura["id_comprobante"], monto=Decimal("1000.00"), fecha=HOY)
+    url = f"{COMPROBANTES}/{factura['id_comprobante']}"
+
+    detalle = _enviar(cliente_http, "GET", url, ventas).json()
+    eliminar = _enviar(cliente_http, "POST", f"{url}/eliminar", contabilidad, {"motivo": "Error"})
+    corregir = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/correcciones",
+        contabilidad,
+        {"id_comprobante": factura["id_comprobante"], "motivo": "Error"},
+    )
+
+    assert detalle["bloqueos"] == ["Tiene 1 pago(s) aplicado(s): reviértalos primero en Cobranzas."]
+    assert detalle["estado_cobranza"] == "PARCIAL"
+    assert eliminar.status_code == 422
+    assert eliminar.json()["codigo"] == "COMPROBANTE_CON_DEPENDENCIAS"
+    assert corregir.json()["codigo"] == "COMPROBANTE_CON_DEPENDENCIAS"
+
+
+def test_corregir_un_registro_conserva_su_numero(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    borrador_original = _borrador(cliente_http, ventas, _factura(escenario))
+    hace_tres_dias = (HOY - timedelta(days=3)).isoformat()
+    original = _emitir(
+        cliente_http, contabilidad, borrador_original["id_borrador"], fecha_emision=hace_tres_dias
+    ).json()
+    url = f"{COMPROBANTES}/{original['id_comprobante']}"
+    pedido = {"id_comprobante": original["id_comprobante"], "motivo": "El pago 1 era 12 000"}
+    sin_permiso = _enviar(cliente_http, "POST", f"{BORRADORES}/correcciones", ventas, pedido)
+    assert sin_permiso.status_code == 403
+
+    abierta = _enviar(cliente_http, "POST", f"{BORRADORES}/correcciones", contabilidad, pedido)
+
+    assert abierta.status_code == 201, abierta.text
+    correccion = abierta.json()
+    assert correccion["correccion"] == {
+        "id_comprobante": original["id_comprobante"],
+        "numero_comprobante": "E001-00000001",
+        "fecha_emision": hace_tres_dias,
+        "motivo": "El pago 1 era 12 000",
+    }
+    assert [c["descripcion"] for c in correccion["conceptos"]] == [
+        "PAGO 1: Plan de trabajo",
+        "PAGO 2: Informe de campo",
+    ]
+    assert Decimal(correccion["cuotas"][0]["monto"]) == Decimal("15576.00")
+    en_curso = _enviar(cliente_http, "GET", url, ventas).json()
+    assert en_curso["id_borrador_correccion"] == correccion["id_borrador"]
+    segunda = _enviar(cliente_http, "POST", f"{BORRADORES}/correcciones", contabilidad, pedido)
+    assert segunda.json()["codigo"] == "COMPROBANTE_CON_DEPENDENCIAS"  # una a la vez
+
+    # Base 17 000, IGV 3 060, total 20 060, detracción 2 407, neto 17 653.
+    cuerpo = _factura(
+        escenario,
+        conceptos=[
+            {
+                "id_tipo_entregable": escenario["entregable"],
+                "descripcion": "PAGO 1: Plan de trabajo",
+                "valor_unitario": "12000",
+            },
+            {
+                "id_tipo_entregable": escenario["entregable"],
+                "descripcion": "PAGO 2: Informe de campo",
+                "cantidad": "2",
+                "valor_unitario": "2500",
+            },
+        ],
+        cuotas=[{"numero": 1, "vencimiento": EN_30_DIAS, "monto": "17653.00"}],
+    )
+    url_borrador = f"{BORRADORES}/{correccion['id_borrador']}"
+    assert _enviar(cliente_http, "PUT", url_borrador, ventas, cuerpo).status_code == 200
+    otro_numero = _emitir(cliente_http, contabilidad, correccion["id_borrador"], correlativo=2)
+    assert otro_numero.json()["codigo"] == "NUMERO_DE_CORRECCION"
+
+    emitida = _emitir(cliente_http, contabilidad, correccion["id_borrador"])
+
+    assert emitida.status_code == 201, emitida.text
+    nueva = emitida.json()
+    assert nueva["numero_comprobante"] == "E001-00000001"
+    assert nueva["fecha_emision"] == hace_tres_dias
+    assert Decimal(nueva["total"]) == Decimal("20060.00")
+    assert Decimal(nueva["detraccion"]["monto"]) == Decimal("2407")
+    assert _enviar(cliente_http, "GET", url, ventas).status_code == 404
+    evento = _evento(db, "CORREGIR", nueva["id_comprobante"])
+    assert evento.antes is not None and Decimal(evento.antes["total"]) == Decimal("17700.00")
+    assert evento.despues is not None
+    assert evento.despues["motivo_correccion"] == "El pago 1 era 12 000"
+    reemplazado = _enviar(
+        cliente_http, "GET", f"{BORRADORES}/{borrador_original['id_borrador']}", ventas
+    ).json()
+    assert reemplazado["estado"] == "DESCARTADO"
+    cerrada = _enviar(cliente_http, "GET", url_borrador, ventas).json()
+    assert cerrada["estado"] == "EMITIDO"
+    assert cerrada["correccion"]["id_comprobante"] is None
+    assert cerrada["correccion"]["motivo"] == "El pago 1 era 12 000"
+
+
+def test_corregir_una_nota_de_credito(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    nota = _emitir(
+        cliente_http, contabilidad, _borrador(cliente_http, ventas, _nota(factura))["id_borrador"]
+    ).json()
+    url_factura = f"{COMPROBANTES}/{factura['id_comprobante']}"
+    bloqueada = _enviar(cliente_http, "GET", url_factura, ventas).json()
+    assert bloqueada["bloqueos"] == ["La modifican las notas de crédito E001-00000001."]
+
+    correccion = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/correcciones",
+        contabilidad,
+        {"id_comprobante": nota["id_comprobante"], "motivo": "El descuento era 500"},
+    ).json()
+    assert correccion["tipo"] == "NOTA_CREDITO"
+    assert correccion["facturas"][0]["id_factura"] == factura["id_comprobante"]
+    cuerpo = _nota(
+        factura, conceptos=[{"descripcion": "Descuento global", "valor_unitario": "500"}]
+    )
+    url_borrador = f"{BORRADORES}/{correccion['id_borrador']}"
+    assert _enviar(cliente_http, "PUT", url_borrador, ventas, cuerpo).status_code == 200
+
+    emitida = _emitir(cliente_http, contabilidad, correccion["id_borrador"])
+
+    assert emitida.status_code == 201, emitida.text
+    nueva = emitida.json()
+    assert nueva["numero_comprobante"] == nota["numero_comprobante"]
+    assert Decimal(nueva["nota_credito"]["facturas"][0]["monto_afectado"]) == Decimal("590.00")
+
+
+def test_descartar_la_correccion_libera_el_registro(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    url = f"{COMPROBANTES}/{factura['id_comprobante']}"
+    correccion = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/correcciones",
+        contabilidad,
+        {"id_comprobante": factura["id_comprobante"], "motivo": "Revisar el cliente"},
+    ).json()
+    pendientes = _enviar(cliente_http, "GET", f"{BORRADORES}?estado=BORRADOR", ventas).json()
+    assert [b["correccion_de"] for b in pendientes["items"]] == ["E001-00000001"]
+    con_bloqueo = _enviar(cliente_http, "GET", url, ventas).json()
+    assert con_bloqueo["bloqueos"] == [
+        f"Hay borradores en curso que lo usan (n.° {correccion['id_borrador']}): emítalos o "
+        "descártelos primero."
+    ]
+
+    descartada = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/{correccion['id_borrador']}/descartar",
+        ventas,
+        {"motivo": "No hacía falta"},
+    )
+
+    assert descartada.status_code == 200, descartada.text
+    assert _enviar(cliente_http, "GET", url, ventas).json()["bloqueos"] == []
+    eliminar = _enviar(cliente_http, "POST", f"{url}/eliminar", contabilidad, {"motivo": "Error"})
+    assert eliminar.status_code == 204, eliminar.text
