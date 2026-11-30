@@ -122,7 +122,13 @@ Además de la API, la base de datos impide estados inválidos aunque alguien esc
 - requieren el permiso `comprobantes:anular`;
 - dejan sin efecto la detracción si aún no se había depositado.
 
-Un comprobante emitido no se edita: se corrige con una nota de crédito.
+Lo emitido en SUNAT se corrige con una nota de crédito. El **registro** de un comprobante sí admite mantenimiento:
+
+- **Datos internos** (proyecto, contrato, observación): se editan en cualquier momento (`comprobantes:borrador` o `comprobantes:emitir`), por ejemplo para reasignar facturas cuando un proyecto se divide en dos. Si cambia el proyecto y no se indica contrato, el del proyecto anterior se quita.
+- **Corrección** (`comprobantes:emitir`): si el registro no coincide con el comprobante emitido (cliente, fecha, importes, líneas, cuotas), se abre un borrador con sus datos. Al emitirlo, reemplaza al registro con la misma serie y número y, salvo que se indique otra, la misma fecha. La auditoría guarda el antes y el después (acción `CORREGIR`).
+- **Eliminación** (`comprobantes:anular`): para un registro hecho por error, por ejemplo duplicado. Su número queda libre para registrarlo de nuevo.
+
+Corregir y eliminar solo son posibles si nada depende del registro: pagos aplicados, notas de crédito, ajustes de saldo, detracción con constancia o depósito, u otros borradores en curso. El detalle del comprobante lista estos `bloqueos`.
 
 La **nota tipo 13** (ajuste de montos y/o fechas de pago) reprograma las cuotas de una factura al crédito:
 - se emite por 0.00 (no altera el valor de venta ni el IGV);
@@ -205,8 +211,8 @@ Todos los reportes parten del mismo **saldo único** de cada factura (el del est
 | Parámetros, tasas y series | `/parametros`, `/tasas`, `/tasas/vigente`, `/series` | lectura con sesión / `parametros:gestionar` |
 | Cuentas de la empresa | `/cuentas-empresa` | `cobranzas:leer` / `conciliacion:gestionar` |
 | Referencias | `/bancos`, `/monedas`, `/ubigeos` | sesión |
-| Facturación | `/borradores`, `/borradores/{id}/emitir`, `/borradores/{id}/descartar` | `comprobantes:leer` / `comprobantes:borrador` / `comprobantes:emitir` (+ `comprobantes:anular` para anulaciones) |
-| Comprobantes | `/comprobantes`, `/comprobantes/{id}`, `/comprobantes/{id}/enlaces` | `comprobantes:leer` / `comprobantes:emitir` |
+| Facturación | `/borradores`, `/borradores/{id}/emitir`, `/borradores/{id}/descartar`, `/borradores/correcciones` | `comprobantes:leer` / `comprobantes:borrador` / `comprobantes:emitir` (+ `comprobantes:anular` para anulaciones) |
+| Comprobantes | `/comprobantes`, `/comprobantes/{id}` (GET y PATCH), `/comprobantes/{id}/enlaces`, `/comprobantes/{id}/eliminar` | `comprobantes:leer` / `comprobantes:borrador` o `comprobantes:emitir` / `comprobantes:anular` |
 | Detracciones | `/detracciones`, `/detracciones/vencimientos`, `/detracciones/resumen`, `/detracciones/{id}/constancia`, `/detracciones/{id}/no-ubicada`, `/detracciones/movimientos` (extracto y conciliación) | `detracciones:leer` / `detracciones:gestionar` |
 | Feriados | `/feriados` | lectura con sesión / `parametros:gestionar` |
 | Cobranzas | `/cobranzas/depositos`, `/cobranzas/depositos/{id}/aplicaciones`, `/cobranzas/depositos/{id}/anular`, `/cobranzas/aplicaciones/{id}/revertir`, `/cobranzas/facturas` | `cobranzas:leer` / `cobranzas:registrar` |

@@ -21,18 +21,20 @@ from app.schemas.borrador import (
     ClienteDelBorrador,
     ConceptoSalida,
     ContenidoBorrador,
+    CorreccionDelBorrador,
+    CorreccionEntrada,
     CuotaSalida,
     Descarte,
     DetraccionCalculada,
     Emision,
     FacturaModificadaSalida,
 )
-from app.schemas.comprobante import ComprobanteDetalle
+from app.schemas.comprobante import ComprobanteDetalle, numero_comprobante
 from app.schemas.comun import Pagina
 from app.seguridad.dependencias import UsuarioActual, requiere
 from app.seguridad.permisos import Permiso
 from app.services import borradores as servicio
-from app.services import emision
+from app.services import comprobantes, emision
 
 router = APIRouter(
     prefix="/borradores",
@@ -130,6 +132,23 @@ def _salida(datos: servicio.DetalleBorrador) -> BorradorSalida:
         actualizado_en=b.actualizado_en,
         cerrado_en=b.cerrado_en,
         motivo_descarte=b.motivo_descarte,
+        correccion=_correccion(datos),
+    )
+
+
+def _correccion(datos: servicio.DetalleBorrador) -> CorreccionDelBorrador | None:
+    b, original = datos.borrador, datos.corregido
+    if b.motivo_correccion is None:
+        return None
+    return CorreccionDelBorrador(
+        id_comprobante=original.id_comprobante if original is not None else None,
+        numero_comprobante=(
+            numero_comprobante(original.serie, original.correlativo)
+            if original is not None
+            else None
+        ),
+        fecha_emision=original.fecha_emision if original is not None else None,
+        motivo=b.motivo_correccion,
     )
 
 
@@ -161,6 +180,11 @@ def listar(
                 total_estimado=d.calculo.totales.total if d.calculo else Decimal("0.00"),
                 id_comprobante=d.borrador.id_comprobante,
                 creado_en=d.borrador.creado_en,
+                correccion_de=(
+                    numero_comprobante(d.corregido.serie, d.corregido.correlativo)
+                    if d.corregido is not None
+                    else None
+                ),
             )
             for d in detalles
         ],
@@ -184,6 +208,25 @@ def crear(
 ) -> BorradorSalida:
     """Indique `tipo`: FACTURA o NOTA_CREDITO. Incluye una vista previa de totales."""
     borrador = servicio.crear(db, actual.actor, datos)
+    respuesta.headers["Location"] = f"/api/v1/borradores/{borrador.id_borrador}"
+    return _salida(servicio.detalle(db, borrador.id_borrador))
+
+
+@router.post(
+    "/correcciones",
+    response_model=BorradorSalida,
+    status_code=status.HTTP_201_CREATED,
+    summary="Corregir el registro de un comprobante",
+    responses=respuestas_error(404),
+)
+def corregir(
+    datos: CorreccionEntrada, actual: Emisor, db: BaseDatos, respuesta: Response
+) -> BorradorSalida:
+    """Abre un borrador con los datos del comprobante. Al emitirse, lo reemplaza con la misma
+    serie y número (y su fecha, salvo que se indique otra). Solo si nada depende del registro:
+    pagos, notas de crédito, ajustes, detracción registrada u otros borradores en curso. Lo
+    emitido en SUNAT se corrige con una nota de crédito; esto corrige el registro interno."""
+    borrador = comprobantes.corregir(db, actual.actor, datos.id_comprobante, datos.motivo)
     respuesta.headers["Location"] = f"/api/v1/borradores/{borrador.id_borrador}"
     return _salida(servicio.detalle(db, borrador.id_borrador))
 

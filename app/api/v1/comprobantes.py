@@ -1,12 +1,15 @@
-"""Consulta de comprobantes emitidos y registro de sus enlaces.
+"""Comprobantes registrados: consulta y mantenimiento del registro.
 
-Lectura: `comprobantes:leer`. Enlaces a PDF, XML y CDR: `comprobantes:emitir`.
+Lectura: `comprobantes:leer`. Datos internos (proyecto, contrato, observación):
+`comprobantes:borrador` o `comprobantes:emitir`. Enlaces a PDF, XML y CDR:
+`comprobantes:emitir`. Eliminar un registro: `comprobantes:anular`. La corrección se
+prepara como borrador (`POST /api/v1/borradores/correcciones`).
 """
 
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -16,14 +19,17 @@ from app.crud.comprobante import (
     listar_tipos_comprobante,
     obtener_comprobante_por_id,
 )
+from app.models.comprobante import Comprobante
 from app.schemas.comprobante import (
+    ComprobanteCambios,
     ComprobanteDetalle,
     ComprobanteResumen,
     EnlacesActualizar,
+    Motivo,
     TipoComprobanteResumen,
 )
 from app.schemas.comun import Pagina
-from app.seguridad.dependencias import UsuarioActual, requiere
+from app.seguridad.dependencias import UsuarioActual, requiere, requiere_alguno
 from app.seguridad.permisos import Permiso
 from app.services import comprobantes as servicio
 
@@ -39,9 +45,19 @@ BaseDatos = Annotated[Session, Depends(get_db)]
 
 def detalle(db: Session, id_comprobante: int) -> ComprobanteDetalle:
     fila = obtener_comprobante_por_id(db, id_comprobante)
-    if fila is None:
+    comprobante = db.get(Comprobante, id_comprobante)
+    if fila is None or comprobante is None:
         raise NoEncontrado("Comprobante no encontrado.")
-    return ComprobanteDetalle.model_validate(fila)
+    facturas = [id_comprobante] if fila["codigo_sunat"] == "01" else []
+    return ComprobanteDetalle.model_validate(
+        {
+            **fila,
+            "descripcion": servicio.descripcion(db, id_comprobante),
+            "estado_cobranza": servicio.estados_de_cobranza(db, facturas).get(id_comprobante),
+            "bloqueos": servicio.bloqueos(db, comprobante),
+            "id_borrador_correccion": servicio.correccion_abierta(db, id_comprobante),
+        }
+    )
 
 
 @router.get("", response_model=Pagina[ComprobanteResumen], summary="Listar comprobantes")
@@ -67,8 +83,16 @@ def listar(
         limite=limite,
         desplazamiento=desplazamiento,
     )
+    estados = servicio.estados_de_cobranza(
+        db, [f["id_comprobante"] for f in filas if f["codigo_sunat"] == "01"]
+    )
     return Pagina(
-        items=[ComprobanteResumen.model_validate(f) for f in filas],
+        items=[
+            ComprobanteResumen.model_validate(
+                {**f, "estado_cobranza": estados.get(f["id_comprobante"])}
+            )
+            for f in filas
+        ],
         total=total,
         limite=limite,
         desplazamiento=desplazamiento,
@@ -105,3 +129,42 @@ def registrar_enlaces(
     """El comprobante emitido no se modifica; solo se enlazan sus archivos (https)."""
     servicio.registrar_enlaces(db, actual.actor, id_comprobante, datos.cambios())
     return detalle(db, id_comprobante)
+
+
+@router.patch(
+    "/{id_comprobante}",
+    response_model=ComprobanteDetalle,
+    summary="Editar los datos internos del registro (proyecto, contrato, observación)",
+    responses=respuestas_error(404),
+)
+def actualizar(
+    id_comprobante: Annotated[int, Path(ge=1)],
+    datos: ComprobanteCambios,
+    actual: Annotated[
+        UsuarioActual,
+        Depends(requiere_alguno(Permiso.COMPROBANTES_BORRADOR, Permiso.COMPROBANTES_EMITIR)),
+    ],
+    db: BaseDatos,
+) -> ComprobanteDetalle:
+    """No altera lo declarado a SUNAT. Sirve, por ejemplo, para reasignar facturas cuando un
+    proyecto se divide en dos."""
+    servicio.actualizar(db, actual.actor, id_comprobante, datos.cambios())
+    return detalle(db, id_comprobante)
+
+
+@router.post(
+    "/{id_comprobante}/eliminar",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Eliminar un registro hecho por error",
+    responses=respuestas_error(404),
+)
+def eliminar(
+    id_comprobante: Annotated[int, Path(ge=1)],
+    datos: Motivo,
+    actual: Annotated[UsuarioActual, Depends(requiere(Permiso.COMPROBANTES_ANULAR))],
+    db: BaseDatos,
+) -> None:
+    """Solo si nada depende del registro (pagos, notas de crédito, ajustes, detracción
+    registrada, borradores en curso). Su número queda libre para registrarlo de nuevo. Lo
+    emitido en SUNAT se corrige con una nota de crédito."""
+    servicio.eliminar(db, actual.actor, id_comprobante, datos.motivo)
