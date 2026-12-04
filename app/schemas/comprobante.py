@@ -38,6 +38,10 @@ class ComprobanteResumen(_ConNumero):
     igv: Decimal | None
     total: Decimal | None
     moneda: str
+    id_proyecto: int | None = None
+    id_contrato: int | None = Field(
+        default=None, description="Solo facturas: contrato o adenda al que se vincula."
+    )
     descripcion: str | None = Field(
         default=None, description="Primera línea del comprobante; «(+N)» si tiene más."
     )

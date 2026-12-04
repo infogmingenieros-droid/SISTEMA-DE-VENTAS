@@ -1360,6 +1360,57 @@ def test_corregir_una_nota_de_credito(
     assert Decimal(nueva["nota_credito"]["facturas"][0]["monto_afectado"]) == Decimal("590.00")
 
 
+def test_corregir_una_nota_anterior_a_la_anulacion_de_su_factura(
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    """Caso E001-16: una NC 03 registrada por error con importe, antes de que otra NC anulara
+    la factura. Se corrige a S/ 0.00: la anulación posterior no lo impide."""
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    anterior = _emitir(
+        cliente_http, contabilidad, _borrador(cliente_http, ventas, _nota(factura))["id_borrador"]
+    ).json()  # 1 180.00
+    anulacion = _nota(
+        factura,
+        codigo_tipo_nota="01",
+        motivo="Anulación de la operación",
+        conceptos=[{"descripcion": "Anulación de la operación", "valor_unitario": "14000"}],
+    )  # lo que queda: 17 700.00 - 1 180.00 = 16 520.00
+    anulada = _emitir(
+        cliente_http, contabilidad, _borrador(cliente_http, ventas, anulacion)["id_borrador"]
+    )
+    assert anulada.status_code == 201, anulada.text
+
+    correccion = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/correcciones",
+        contabilidad,
+        {"id_comprobante": anterior["id_comprobante"], "motivo": "La NC solo corrige el texto"},
+    ).json()
+    cuerpo = _nota(
+        factura,
+        codigo_tipo_nota="03",
+        motivo="ERROR EN LA DESCRIPCION",
+        conceptos=[{"descripcion": "Corrige la descripción", "valor_unitario": "0"}],
+    )
+    url_borrador = f"{BORRADORES}/{correccion['id_borrador']}"
+    actualizado = _enviar(cliente_http, "PUT", url_borrador, ventas, cuerpo)
+    assert actualizado.status_code == 200, actualizado.text
+
+    emitida = _emitir(cliente_http, contabilidad, correccion["id_borrador"])
+
+    assert emitida.status_code == 201, emitida.text
+    nueva = emitida.json()
+    assert nueva["numero_comprobante"] == anterior["numero_comprobante"]
+    assert nueva["fecha_emision"] == anterior["fecha_emision"]
+    assert Decimal(nueva["total"]) == Decimal("0.00")
+    assert nueva["nota_credito"]["codigo_tipo_nota"] == "03"
+    assert Decimal(nueva["nota_credito"]["facturas"][0]["monto_afectado"]) == Decimal("0.00")
+
+
 def test_descartar_la_correccion_libera_el_registro(
     cliente_http: TestClient,
     ventas: SesionPrueba,

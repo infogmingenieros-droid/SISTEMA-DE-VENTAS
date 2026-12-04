@@ -74,6 +74,18 @@ class ContratoSalida(BaseModel):
     importe_vigente: Decimal | None = Field(
         description="Principal: monto original más las variaciones de sus adendas activas."
     )
+    facturas: int = Field(description="Facturas vinculadas a este contrato (o adenda).")
+    facturado_neto: Decimal = Field(
+        description="Total de esas facturas (en la moneda del contrato) menos lo que les "
+        "acreditan las notas de crédito."
+    )
+    facturado_acumulado: Decimal | None = Field(
+        description="Principal: lo facturado neto en el contrato y en sus adendas y modificatorias."
+    )
+    saldo_por_facturar: Decimal | None = Field(
+        description="Principal: monto vigente menos lo facturado acumulado; negativo si se "
+        "facturó más que el monto vigente."
+    )
     moneda: Moneda
     nombre_consorcio: str | None
     porcentaje_participacion: Decimal | None
@@ -141,7 +153,11 @@ class ContratoCrear(BaseModel):
     id_contrato_padre: int | None = Field(
         default=None, ge=1, description="Obligatorio en adendas y modificatorias."
     )
-    numero_documento: Texto150
+    numero_documento: Texto150 | None = Field(
+        default=None,
+        description="Número del contrato, adenda u orden de servicio; vacío si el documento no "
+        "tiene número.",
+    )
     objeto: Texto2000 | None = None
     fecha_suscripcion: date | None = None
     fecha_inicio: date | None = None
@@ -161,7 +177,7 @@ class ContratoCrear(BaseModel):
 
 
 class ContratoActualizar(CambiosParciales):
-    no_anulables: ClassVar[frozenset[str]] = frozenset({"numero_documento", "moneda", "activo"})
+    no_anulables: ClassVar[frozenset[str]] = frozenset({"moneda", "activo"})
 
     numero_documento: Texto150 | None = None
     objeto: Texto2000 | None = None

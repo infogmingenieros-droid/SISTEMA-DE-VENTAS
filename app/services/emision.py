@@ -155,7 +155,10 @@ def _afectaciones(
     referencias: list[BorradorReferenciaDB],
     total_nota: Decimal,
     fecha: date,
+    *,
+    corrige: tuple[date, int] | None = None,
 ) -> list[Afectacion]:
+    """`corrige`: fecha y número de la nota cuyo registro se corrige (ver `esta_anulada`)."""
     if not referencias:
         raise ReglaNegocio(
             "La nota de crédito debe indicar la factura que modifica.", codigo="FACTURA_REQUERIDA"
@@ -167,7 +170,7 @@ def _afectaciones(
         if factura is None:  # pragma: no cover - la FK lo impide
             raise ReglaNegocio("La factura no existe.", codigo="FACTURA_INEXISTENTE")
         numero = numero_comprobante(factura.serie, factura.correlativo)
-        if esta_anulada(db, factura.id_comprobante):
+        if esta_anulada(db, factura.id_comprobante, antes_de=corrige):
             raise ReglaNegocio(f"La factura {numero} ya está anulada.", codigo="FACTURA_ANULADA")
         if fecha < factura.fecha_emision:
             raise ReglaNegocio(
@@ -360,7 +363,12 @@ def emitir(
         if tipo_nota(borrador) == TipoNotaCredito.AJUSTE_CUOTAS:
             _validar_nuevo_cronograma(db, borrador, totales.total, fecha)
         afectaciones = _afectaciones(
-            db, borrador, referencias_de(db, id_borrador), totales.total, fecha
+            db,
+            borrador,
+            referencias_de(db, id_borrador),
+            totales.total,
+            fecha,
+            corrige=(fecha, correlativo) if original is not None and correlativo else None,
         )
 
     emisor = db.scalar(
