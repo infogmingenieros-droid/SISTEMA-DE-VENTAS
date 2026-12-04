@@ -713,3 +713,194 @@ def test_lote1_se_detiene_si_los_datos_no_coinciden(
         )
         is None
     )
+
+
+# ----------------------------------------------------------------------------- 026
+
+
+def _contrato_principal(db: Session, id_proyecto: int, id_cliente: int, numero: str) -> int:
+    db.execute(
+        text(
+            "INSERT INTO contratosdeproyectos (IdProyecto, IdContratante1, TipoContrato, "
+            "NroDocumentoProyecto, ImporteTotal, Moneda, Estado) "
+            "VALUES (:p, :c, 'PRINCIPAL', :n, 1180.00, 'PEN', 'A')"
+        ),
+        {"p": id_proyecto, "c": id_cliente, "n": numero},
+    )
+    return int(_valor(db, "SELECT LAST_INSERT_ID()"))
+
+
+def _ajuste_de_prueba(db: Session) -> dict[str, Any]:
+    """Un contrato con el número abreviado y un proyecto con líneas de «Propuesta técnica»."""
+    propuesta = f.entregable(db, "PAC", "PROPUESTA_TECNICA")
+    cliente_a, cliente_b = f.crear_cliente(db), f.crear_cliente(db)
+    fortaleza = f.crear_proyecto(db, cliente_a, nombre="Monitoreo Oficial")
+    juanjui = f.crear_proyecto(db, cliente_b, nombre="Afectaciones Oficial")
+    contrato = _contrato_principal(db, fortaleza, cliente_a, "CT-18002")
+    factura = f.crear_comprobante(db, id_cliente=cliente_b, id_proyecto=juanjui)
+    nota = f.crear_comprobante(
+        db, id_cliente=cliente_b, id_proyecto=juanjui, codigo_sunat="07", valor_venta=D("100")
+    )
+    f.crear_nota_credito(db, id_nc=nota, id_factura=factura, tipo_afectacion="DESCUENTO")
+    for comprobante in (factura, nota):
+        f.agregar_concepto(db, comprobante, orden=1, entregable=propuesta)
+    ruc_a, ruc_b = _ruc(db, cliente_a), _ruc(db, cliente_b)
+    valores = {
+        "tmp_ajuste_contrato": (
+            f"  (1, '{ruc_a}', 'Monitoreo Oficial', 'CT-18002', 'CT-18-002', "
+            "'Servicio para el proyecto ''Puentes N° 4''', 'Plazo: 40 días calendario.')"
+        ),
+        "tmp_ajuste_entregable": (
+            f"  (1, '{ruc_b}', 'Afectaciones Oficial', 'PAC', 'PROPUESTA_TECNICA', 'GENERAL', 2)"
+        ),
+    }
+    return {
+        "valores": valores,
+        "clientes": (cliente_a, cliente_b),
+        "proyectos": (fortaleza, juanjui),
+        "contrato": contrato,
+        "comprobantes": (factura, nota),
+    }
+
+
+def _eventos_026(db: Session) -> list[tuple[str, str, str]]:
+    filas = db.execute(
+        text(
+            "SELECT Accion, Entidad, IdEntidad FROM aud_evento "
+            "WHERE Usuario = 'sistema:migracion_026' ORDER BY IdEvento"
+        )
+    ).tuples()
+    return list(filas.all())
+
+
+def _datos_del_contrato(db: Session, id_contrato: int) -> tuple[Any, ...]:
+    return tuple(
+        db.execute(
+            text(
+                "SELECT NroDocumentoProyecto, ObjetoContrato, Observacion "
+                "FROM contratosdeproyectos WHERE IdContratoProyecto = :c"
+            ),
+            {"c": id_contrato},
+        ).one()
+    )
+
+
+def _entregables_del_proyecto(db: Session, id_proyecto: int) -> list[str]:
+    return list(
+        db.execute(
+            text(
+                "SELECT e.Codigo FROM comprobanteconceptos cc "
+                "JOIN comprobantespago cp ON cp.IdComprobante = cc.IdComprobante "
+                "JOIN cat_tipo_entregable e ON e.IdTipoEntregable = cc.IdTipoEntregable "
+                "WHERE cp.IdProyecto = :p ORDER BY cc.IdComprobante"
+            ),
+            {"p": id_proyecto},
+        ).scalars()
+    )
+
+
+def test_ajuste_del_lote1_corrige_el_contrato_y_los_entregables(db: Session) -> None:
+    ajuste = _ajuste_de_prueba(db)
+    _, juanjui = ajuste["proyectos"]
+    contrato = ajuste["contrato"]
+
+    _reaplicar(db, "026", valores=ajuste["valores"])
+
+    assert _datos_del_contrato(db, contrato) == (
+        "CT-18-002",
+        "Servicio para el proyecto 'Puentes N° 4'",
+        "Plazo: 40 días calendario.",
+    )
+    assert _entregables_del_proyecto(db, juanjui) == ["GENERAL", "GENERAL"]  # factura y NC
+
+    bitacora = _bitacora(db, "026")
+    assert [(b[0], b[2]) for b in bitacora] == [
+        ("H-14", "NroDocumentoProyecto"),
+        ("H-14", "ObjetoContrato"),
+        ("H-14", "Observacion"),
+        ("CATALOGO", "IdTipoEntregable"),
+        ("CATALOGO", "IdTipoEntregable"),
+    ]
+    assert bitacora[0][3:] == ("CT-18002", "CT-18-002")
+    eventos = _eventos_026(db)
+    assert [e[:2] for e in eventos] == [("ACTUALIZAR", "contrato")] + [
+        ("ACTUALIZAR", "comprobante")
+    ] * 2
+    antes, despues = db.execute(
+        text(
+            "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_026' "
+            "AND Entidad = 'contrato' AND IdEntidad = :c"
+        ),
+        {"c": str(contrato)},
+    ).one()
+    assert json.loads(antes) == {
+        "numero_documento": "CT-18002",
+        "objeto": None,
+        "observacion": None,
+    }
+    assert json.loads(despues) == {
+        "numero_documento": "CT-18-002",
+        "objeto": "Servicio para el proyecto 'Puentes N° 4'",
+        "observacion": "Plazo: 40 días calendario.",
+    }
+
+    # Idempotente: una segunda ejecución no cambia nada ni deja más rastros.
+    _reaplicar(db, "026", valores=ajuste["valores"])
+
+    assert len(_bitacora(db, "026")) == len(bitacora)
+    assert len(_eventos_026(db)) == len(eventos)
+
+
+def test_ajuste_del_lote1_sin_sus_clientes_no_hace_nada(db: Session) -> None:
+    _reaplicar(db, "026")  # datos reales: sus RUC no existen en la base de pruebas
+
+    assert _bitacora(db, "026") == []
+    assert _eventos_026(db) == []
+
+
+@pytest.mark.parametrize(
+    ("alterar", "mensaje"),
+    [
+        ("objeto_de_la_web", "ya tiene otro objeto u otra observación"),
+        ("numero_ocupado", "ya lo usa otro contrato"),
+        ("otra_linea", "no tiene el número de líneas esperado"),
+        ("numero_desconocido", "algún contrato no se encontró"),
+        ("cliente_faltante", "falta en la base alguno de los clientes"),
+    ],
+)
+def test_ajuste_del_lote1_se_detiene_si_los_datos_no_coinciden(
+    db: Session, alterar: str, mensaje: str
+) -> None:
+    ajuste = _ajuste_de_prueba(db)
+    valores = dict(ajuste["valores"])
+    _, juanjui = ajuste["proyectos"]
+    contrato = ajuste["contrato"]
+    if alterar == "objeto_de_la_web":
+        db.execute(
+            text(
+                "UPDATE contratosdeproyectos SET ObjetoContrato = 'Otro objeto' "
+                "WHERE IdContratoProyecto = :c"
+            ),
+            {"c": contrato},
+        )
+    elif alterar == "numero_ocupado":
+        _contrato_principal(db, juanjui, ajuste["clientes"][1], "CT-18-002")
+    elif alterar == "otra_linea":
+        otra = f.crear_comprobante(db, id_cliente=ajuste["clientes"][1], id_proyecto=juanjui)
+        f.agregar_concepto(db, otra, orden=1, entregable=f.entregable(db, "PAC", "GENERAL"))
+    elif alterar == "numero_desconocido":
+        valores["tmp_ajuste_contrato"] = valores["tmp_ajuste_contrato"].replace(
+            "'CT-18002'", "'CT-99999'"
+        )
+    else:
+        valores["tmp_ajuste_entregable"] += (
+            ",\n  (2, '20000000001', 'X', 'PAC', 'PROPUESTA_TECNICA', 'GENERAL', 0)"
+        )
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "026", valores=valores)
+
+    assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
+    assert _bitacora(db, "026") == []
+    assert _datos_del_contrato(db, contrato)[0] == "CT-18002"
+    assert _entregables_del_proyecto(db, juanjui).count("PROPUESTA_TECNICA") == 2
