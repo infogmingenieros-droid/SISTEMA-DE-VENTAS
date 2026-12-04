@@ -28,6 +28,7 @@ Decisiones de Eleazar (2026-11-22):
 | 2 | 022 | H-19 | Tipo de nota SUNAT de las 78 notas de crédito según el prefijo de su motivo (01: 64, 02: 3, 03: 1, 04: 2, 05: 4, 13: 4) y una línea de detalle por nota. |
 | 2 | 023 | H-12 | Dirección principal de los 75 clientes que tienen direcciones (la del comprobante más reciente) y la dirección de E001-101 tomada del Excel. |
 | Lote 1 | 025 | H-13, H-14 | 10 proyectos de Naylamp Ingenieros, Ecocel y los consorcios Hidro Naylamp, Peruano Puentes Piura y Peruano Puentes Ancash, con los datos de sus contratos firmados: nombre oficial, ámbito (16 ubicaciones), 10 contratos principales y la adenda de 11 Puentes (S/ 71,517.69). Las 45 facturas quedan vinculadas a su contrato. Las 20 líneas de 11 Puentes y Puente Coishco pasan a «Servicio PAC». Cada cambio queda también en `aud_evento` («sistema:migracion_025»). |
+| Lote 1 | 026 | H-14 | Cierre del lote con los contratos firmados: el contrato de Fortaleza queda con su número exacto (ECO-GG-CPS-18-002), el objeto literal de su Cláusula Segunda y su plazo en la observación. Las 6 líneas de Juanjuí (5 facturas y la NC E001-15) pasan a «Servicio PAC». Bitácora y `aud_evento` («sistema:migracion_026»). |
 
 Decisiones de la entrega 2 (Eleazar, 2026-11-23):
 - **Contratos (H-14):** el Excel no trae número ni fecha de suscripción, así que no se inventan contratos. Ventas los registra con los documentos reales a partir de la hoja de revisión, que tiene 105 facturas de 29 proyectos y 88 enlaces a constancias y expedientes. La hoja se generó fuera del repositorio porque contiene datos de clientes.
@@ -35,10 +36,13 @@ Decisiones de la entrega 2 (Eleazar, 2026-11-23):
 - **Direcciones (H-12):** en 30 de los 31 comprobantes sin dirección el Excel no la trae. Los 18 clientes sin ninguna dirección figuran en la hoja de revisión, para completarlos con la consulta RUC de SUNAT.
 
 Decisiones del lote 1 (Eleazar, 2026-12-04, con los PDF de los contratos y de la NC E001-16):
-- **Contratos (H-14):** se registran los 10 contratos del lote con sus datos firmados y su monto con IGV. No se inventan números de contrato: solo Fortaleza tiene uno (ECO-GG-CPS-18002). El plazo de Juanjuí (135 días calendario) va en su observación, sin calcular una fecha de fin.
+- **Contratos (H-14):** se registran los 10 contratos del lote con sus datos firmados y su monto con IGV. No se inventan números de contrato: solo Fortaleza tiene uno (ECO-GG-CPS-18-002, corregido en la 026). Los plazos de Juanjuí (135 días calendario) y Fortaleza (40 días desde la suscripción) van en su observación, sin calcular una fecha de fin.
 - **Yura - Patahuasi:** se registra el monto literal del contrato, S/ 21,717.08 («incluido IGV»). Como se facturó S/ 21,717.08 más IGV (S/ 25,626.16), el contrato figura con S/ 3,909.08 facturados de más; la observación lo explica.
 - **NC E001-16 (H-06, factura 606 = E001-93):** según su PDF es una NC tipo 03 («error en la descripción») por S/ 0.00, pero la base la registra por S/ 22,655.20. Por eso la factura E001-93 queda acreditada dos veces: también la anula E001-19. Se corrige desde la web con «Corregir el registro», que admite corregir una nota anterior a la anulación de su factura. Con eso, 11 Puentes suma S/ 205,182.14 facturados netos.
-- **Pendiente de confirmar:** Juanjuí (proyecto 73) también tiene sus 6 líneas como «Propuesta técnica», aunque su contrato es de afectaciones prediales. Puentes Norte (58) no tiene ámbito, y Fortaleza (43) no tiene objeto del contrato.
+- **Cierre (migración 026):**
+  - **Juanjuí (proyecto 73):** sus 6 líneas pasan a «Servicio PAC». La Cláusula Segunda de su contrato es una consultoría en afectaciones prediales, no una propuesta técnica.
+  - **Fortaleza (proyecto 43):** su contrato queda con el número exacto del PDF, el objeto literal de la Cláusula Segunda y la observación «Plazo: 40 días calendario desde la suscripción. Suscrito bajo razón social anterior Geogismap Proyectos S.A.C.».
+  - **Puentes Norte (proyecto 58):** sigue sin ámbito. Su contrato solo dice «Zona Norte del País»; los departamentos se cargarán desde la web cuando el ingeniero los confirme.
 
 Para la revisión de Contabilidad: E001-83, E001-99 y E001-285 no superan S/ 700, pero su detracción figura pendiente o no ubicada. Su monto se calculó con la misma regla que la API. Hay que confirmar si la detracción procede, lo que ocurre si la operación total (el contrato) supera S/ 700. También E001-138 y E001-140: son servicios de S/ 1,180 con la detracción marcada como «no aplica». Y E001-220 (anulada): el Excel enlaza un documento de detracción con monto 0; el enlace quedó en la observación de su detracción.
 

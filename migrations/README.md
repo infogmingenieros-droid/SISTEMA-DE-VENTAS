@@ -67,6 +67,7 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 023 | Histórico: dirección principal de los clientes y dirección faltante tomada del Excel (H-12). |
 | 024 | Corrección del registro de un comprobante: el borrador guarda el comprobante que reemplazará al emitirse (`IdComprobanteCorregido`) y el motivo. |
 | 025 | Lote 1 (Naylamp y consorcios): nombre oficial, línea y ámbito de 10 proyectos; sus 10 contratos y la adenda de 11 Puentes; vínculo de 45 facturas con su contrato; entregable «Servicio PAC» en 11 Puentes y Puente Coishco. Bitácora y `aud_evento`. |
+| 026 | Cierre del lote 1: número exacto, objeto y observación del contrato de Fortaleza; entregable «Servicio PAC» en las 6 líneas de Juanjuí. Bitácora y `aud_evento`. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
