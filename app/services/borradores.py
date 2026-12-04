@@ -18,7 +18,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errores import ErrorAplicacion, NoEncontrado, ReglaNegocio
@@ -370,8 +370,19 @@ def credito_disponible(db: Session, id_factura: int, *, excepto_nc: int | None =
     return total - Decimal(db.scalar(consulta) or 0)
 
 
-def esta_anulada(db: Session, id_factura: int, *, excepto_nc: int | None = None) -> bool:
-    """Si una nota de anulación la afecta (sin contar la nota que se está corrigiendo)."""
+def esta_anulada(
+    db: Session,
+    id_factura: int,
+    *,
+    excepto_nc: int | None = None,
+    antes_de: tuple[date, int] | None = None,
+) -> bool:
+    """Si una nota de anulación la afecta (sin contar la nota que se está corrigiendo).
+
+    `antes_de` (fecha y número de la nota que se corrige): solo cuentan las anulaciones
+    emitidas antes que ella. Una anulación posterior no impide corregir el registro de una
+    nota que ya existía cuando la factura estaba vigente (p. ej., una NC 03 anterior).
+    """
     consulta = (
         select(func.count())
         .select_from(NotaCreditoReferencia)
@@ -383,7 +394,25 @@ def esta_anulada(db: Session, id_factura: int, *, excepto_nc: int | None = None)
     )
     if excepto_nc is not None:
         consulta = consulta.where(NotaCreditoReferencia.id_comprobante_nc != excepto_nc)
+    if antes_de is not None:
+        fecha, correlativo = antes_de
+        consulta = consulta.join(
+            Comprobante, Comprobante.id_comprobante == NotaCreditoReferencia.id_comprobante_nc
+        ).where(
+            or_(
+                Comprobante.fecha_emision < fecha,
+                and_(Comprobante.fecha_emision == fecha, Comprobante.correlativo < correlativo),
+            )
+        )
     return bool(db.scalar(consulta))
+
+
+def emitida_como(db: Session, id_comprobante: int | None) -> tuple[date, int] | None:
+    """Fecha y número del comprobante que se corrige (None si no es una corrección)."""
+    if id_comprobante is None:
+        return None
+    original = db.get(Comprobante, id_comprobante)
+    return None if original is None else (original.fecha_emision, original.correlativo)
 
 
 def _validar_ajuste_de_cuotas(
@@ -414,9 +443,11 @@ def facturas_de_la_nota(
 ) -> list[Comprobante]:
     """Valida las facturas que modificará una nota y las devuelve en orden.
 
-    `excepto_nc`: en la corrección de una nota, la nota original no cuenta como anulación.
+    `excepto_nc`: en la corrección de una nota, la nota original no cuenta como anulación, y
+    tampoco las anulaciones emitidas después de ella.
     """
     ids = [f.id_factura for f in datos.facturas]
+    antes_de = emitida_como(db, excepto_nc)
     if len(set(ids)) != len(ids):
         raise ReglaNegocio("Una factura figura más de una vez.", codigo="FACTURA_REPETIDA")
     facturas: list[Comprobante] = []
@@ -427,7 +458,7 @@ def facturas_de_la_nota(
                 f"El comprobante {id_factura} no es una factura emitida.",
                 codigo="FACTURA_INEXISTENTE",
             )
-        if esta_anulada(db, id_factura, excepto_nc=excepto_nc):
+        if esta_anulada(db, id_factura, excepto_nc=excepto_nc, antes_de=antes_de):
             raise ReglaNegocio(
                 f"La factura {numero_comprobante(factura.serie, factura.correlativo)} ya está "
                 "anulada.",
