@@ -66,6 +66,7 @@ def listar_comprobantes(
     hasta: date | None,
     correlativo: int | None,
     limite: int,
+    id_contrato: int | None = None,
     desplazamiento: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Más recientes primero. `hasta` es inclusive."""
@@ -85,7 +86,10 @@ def listar_comprobantes(
         .scalar_subquery()
     )
     consulta = _base_select().add_columns(
-        primera_linea.label("primera_linea"), lineas.label("lineas")
+        Comprobante.id_proyecto,
+        Comprobante.id_contrato_proyecto.label("id_contrato"),
+        primera_linea.label("primera_linea"),
+        lineas.label("lineas"),
     )
     if tipo is not None:
         consulta = consulta.where(TipoComprobante.codigo_sunat == tipo)
@@ -93,6 +97,8 @@ def listar_comprobantes(
         consulta = consulta.where(Comprobante.id_contratante == id_contratante)
     if id_proyecto is not None:
         consulta = consulta.where(Comprobante.id_proyecto == id_proyecto)
+    if id_contrato is not None:
+        consulta = consulta.where(Comprobante.id_contrato_proyecto == id_contrato)
     if desde is not None:
         consulta = consulta.where(Comprobante.fecha_emision >= desde)
     if hasta is not None:

@@ -15,13 +15,14 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.errores import Conflicto, NoEncontrado, ReglaNegocio
 from app.models.catalogo import LineaServicioDB
 from app.models.comprobante import Comprobante
 from app.models.contratante import Contratante
+from app.models.notacredito import NotaCreditoReferencia
 from app.models.proyecto import (
     Contrato,
     ContratoDocumento,
@@ -55,6 +56,8 @@ class NodoContrato:
     contrato: Contrato
     documentos: list[ContratoDocumento]
     modificaciones: list["NodoContrato"] = field(default_factory=list)
+    facturas: int = 0
+    facturado_neto: Decimal = Decimal("0.00")
 
     @property
     def importe_vigente(self) -> Decimal | None:
@@ -69,6 +72,23 @@ class NodoContrato:
             ),
             Decimal("0"),
         )
+
+    @property
+    def facturado_acumulado(self) -> Decimal | None:
+        """Principal: lo facturado neto en el contrato y en sus adendas y modificatorias."""
+        if self.contrato.tipo_contrato != "PRINCIPAL":
+            return None
+        return self.facturado_neto + sum(
+            (m.facturado_neto for m in self.modificaciones), Decimal("0.00")
+        )
+
+    @property
+    def saldo_por_facturar(self) -> Decimal | None:
+        """Principal: monto vigente menos lo facturado; negativo si se facturó de más."""
+        vigente, facturado = self.importe_vigente, self.facturado_acumulado
+        if vigente is None or facturado is None:
+            return None
+        return vigente - facturado
 
 
 @dataclass(frozen=True)
@@ -135,6 +155,48 @@ def ubicaciones(db: Session, id_proyecto: int) -> list[Ubicacion]:
     return resultado
 
 
+def _facturado_por_contrato(db: Session, ids: list[int]) -> dict[int, tuple[int, Decimal]]:
+    """(facturas, total neto de notas de crédito) de cada contrato, en su moneda.
+
+    Solo las facturas se vinculan a un contrato (lo exige la base); una nota de crédito
+    llega al contrato por la factura que modifica.
+    """
+    en_su_moneda = (
+        Comprobante.id_contrato_proyecto == Contrato.id_contrato,
+        Comprobante.moneda == Contrato.moneda,
+        Contrato.id_contrato.in_(ids),
+    )
+    totales = db.execute(
+        select(
+            Contrato.id_contrato,
+            func.count(Comprobante.id_comprobante),
+            func.coalesce(func.sum(Comprobante.total), 0),
+        )
+        .join(Comprobante, and_(*en_su_moneda))
+        .group_by(Contrato.id_contrato)
+    ).tuples()
+    acreditado = dict(
+        db.execute(
+            select(Contrato.id_contrato, func.sum(NotaCreditoReferencia.monto_afectado))
+            .join(Comprobante, and_(*en_su_moneda))
+            .join(
+                NotaCreditoReferencia,
+                NotaCreditoReferencia.id_comprobante_factura == Comprobante.id_comprobante,
+            )
+            .group_by(Contrato.id_contrato)
+        )
+        .tuples()
+        .all()
+    )
+    return {
+        id_contrato: (
+            int(cantidad),
+            Decimal(total or 0) - Decimal(acreditado.get(id_contrato) or 0),
+        )
+        for id_contrato, cantidad, total in totales
+    }
+
+
 def contratos(db: Session, id_proyecto: int) -> list[NodoContrato]:
     """Contratos principales con sus adendas y modificatorias anidadas."""
     filas = db.scalars(
@@ -150,8 +212,15 @@ def contratos(db: Session, id_proyecto: int) -> list[NodoContrato]:
     ):
         documentos[documento.id_contrato].append(documento)
 
+    facturado = _facturado_por_contrato(db, list(documentos))
     nodos = {
-        c.id_contrato: NodoContrato(contrato=c, documentos=documentos[c.id_contrato]) for c in filas
+        c.id_contrato: NodoContrato(
+            contrato=c,
+            documentos=documentos[c.id_contrato],
+            facturas=facturado.get(c.id_contrato, (0, Decimal("0.00")))[0],
+            facturado_neto=facturado.get(c.id_contrato, (0, Decimal("0.00")))[1],
+        )
+        for c in filas
     }
     principales: list[NodoContrato] = []
     for nodo in nodos.values():
@@ -423,6 +492,8 @@ def _foto_contrato(contrato: Contrato) -> dict[str, Any]:
 def _asegurar_numero_libre(
     db: Session, contrato_base: dict[str, Any], *, excepto: int | None = None
 ) -> None:
+    if contrato_base["numero_documento"] is None:
+        return  # sin número (p. ej., contratos históricos): nada que duplicar
     consulta = select(Contrato.id_contrato).where(
         Contrato.id_proyecto == contrato_base["id_proyecto"],
         Contrato.id_contratante == contrato_base["id_contratante"],
@@ -541,7 +612,7 @@ def crear_contrato(db: Session, actor: Actor, id_proyecto: int, datos: dict[str,
         id_contratante=id_cliente,
         tipo_contrato=tipo,
         id_contrato_padre=padre_id,
-        numero_documento=datos["numero_documento"],
+        numero_documento=datos.get("numero_documento"),
         objeto=datos.get("objeto"),
         fecha_suscripcion=datos.get("fecha_suscripcion"),
         fecha_inicio=datos.get("fecha_inicio"),

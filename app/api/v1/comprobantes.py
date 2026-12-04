@@ -66,6 +66,9 @@ def listar(
     tipo: Literal["01", "07"] | None = None,
     id_contratante: Annotated[int | None, Query(ge=1)] = None,
     id_proyecto: Annotated[int | None, Query(ge=1)] = None,
+    id_contrato: Annotated[
+        int | None, Query(ge=1, description="Facturas vinculadas a este contrato o adenda.")
+    ] = None,
     desde: Annotated[date | None, Query(description="Fecha de emisión inicial.")] = None,
     hasta: Annotated[date | None, Query(description="Fecha de emisión final (inclusive).")] = None,
     correlativo: Annotated[int | None, Query(ge=1)] = None,
@@ -77,6 +80,7 @@ def listar(
         tipo=tipo,
         id_contratante=id_contratante,
         id_proyecto=id_proyecto,
+        id_contrato=id_contrato,
         desde=desde,
         hasta=hasta,
         correlativo=correlativo,

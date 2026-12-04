@@ -6,12 +6,14 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.integracion import fabricas as f
 from tests.integracion.conftest import CrearSesion, SesionPrueba
 
 URL = "/api/v1/proyectos"
+D = Decimal
 
 
 @pytest.fixture
@@ -419,6 +421,86 @@ def test_edicion_de_contrato_valida_numero_y_fechas(
     assert duplicado.json()["codigo"] == "CONTRATO_DUPLICADO"
     assert suscripcion.json()["codigo"] == "FECHAS_INVALIDAS"
     assert sin_cambios_de_fecha.json()["observacion"] == "Revisado"
+
+
+def test_contrato_historico_sin_numero(
+    db: Session, cliente_http: TestClient, ventas: SesionPrueba
+) -> None:
+    id_cliente = f.crear_cliente(db)
+    proyecto = _proyecto(cliente_http, ventas, [id_cliente])["id_proyecto"]
+
+    primero = _contrato(cliente_http, ventas, proyecto, id_cliente, numero_documento=None)
+    segundo = _contrato(cliente_http, ventas, proyecto, id_cliente, numero_documento=None)
+
+    assert primero.status_code == 201, primero.text
+    assert segundo.status_code == 201, segundo.text  # varios sin número no se duplican
+    assert primero.json()["numero_documento"] is None
+    url = f"/api/v1/contratos/{primero.json()['id_contrato']}"
+    assert _patch(cliente_http, ventas, url, {"numero_documento": "C-9"}).status_code == 200
+    vaciado = _patch(cliente_http, ventas, url, {"numero_documento": None})
+    assert vaciado.status_code == 200, vaciado.text
+    assert vaciado.json()["numero_documento"] is None
+
+
+def test_facturado_y_saldo_por_facturar_del_contrato(
+    db: Session, cliente_http: TestClient, ventas: SesionPrueba
+) -> None:
+    id_cliente = f.crear_cliente(db)
+    proyecto = _proyecto(cliente_http, ventas, [id_cliente])["id_proyecto"]
+    principal = _contrato(
+        cliente_http, ventas, proyecto, id_cliente, importe_total="3540.00"
+    ).json()["id_contrato"]
+    adenda = _contrato(
+        cliente_http,
+        ventas,
+        proyecto,
+        id_cliente,
+        tipo_contrato="ADENDA",
+        id_contrato_padre=principal,
+        numero_documento="ADENDA 1",
+        variacion_importe="1180.00",
+    ).json()["id_contrato"]
+    # Total 1 180 cada factura; la NC le acredita 118 a la primera.
+    primera = f.crear_comprobante(db, id_cliente=id_cliente, id_proyecto=proyecto)
+    nota = f.crear_comprobante(
+        db, id_cliente=id_cliente, id_proyecto=proyecto, codigo_sunat="07", valor_venta=D("100")
+    )
+    f.crear_nota_credito(db, id_nc=nota, id_factura=primera, tipo_afectacion="DESCUENTO")
+    de_la_adenda = f.crear_comprobante(db, id_cliente=id_cliente, id_proyecto=proyecto)
+    en_dolares = f.crear_comprobante(
+        db, id_cliente=id_cliente, id_proyecto=proyecto, moneda="USD"
+    )  # otra moneda: no suma al contrato en soles
+    for factura, contrato in (
+        (primera, principal),
+        (de_la_adenda, adenda),
+        (en_dolares, principal),
+    ):
+        db.execute(
+            text("UPDATE comprobantespago SET IdContratoProyecto = :k WHERE IdComprobante = :c"),
+            {"k": contrato, "c": factura},
+        )
+
+    detalle = cliente_http.get(f"{URL}/{proyecto}", headers=ventas.cabeceras).json()
+
+    nodo = detalle["contratos"][0]
+    assert nodo["facturas"] == 1
+    assert Decimal(nodo["facturado_neto"]) == D("1062.00")  # 1 180 - 118
+    assert Decimal(nodo["facturado_acumulado"]) == D("2242.00")  # + 1 180 de la adenda
+    assert Decimal(nodo["importe_vigente"]) == D("4720.00")
+    assert Decimal(nodo["saldo_por_facturar"]) == D("2478.00")
+    hija = nodo["modificaciones"][0]
+    assert (hija["facturas"], Decimal(hija["facturado_neto"])) == (1, D("1180.00"))
+    assert hija["facturado_acumulado"] is None and hija["saldo_por_facturar"] is None
+
+    listado = cliente_http.get(
+        "/api/v1/comprobantes",
+        params={"id_contrato": principal},
+        headers=ventas.cabeceras,
+    ).json()
+    assert sorted(c["id_comprobante"] for c in listado["items"]) == [primera, en_dolares]
+    assert {(c["id_proyecto"], c["id_contrato"]) for c in listado["items"]} == {
+        (proyecto, principal)
+    }
 
 
 def test_adendas_registran_la_variacion_del_monto(
