@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -1309,3 +1309,510 @@ def test_lote2_se_detiene_si_los_datos_no_coinciden(
     assert _valor(db, nombre, p=p["servicio"]) == "CV VIEJO"
     assert _valor(db, "SELECT COUNT(*) FROM proyectos WHERE IdProyecto = :p", p=p["vacio"]) == 1
     assert _proyecto_de(db, c["adelanto"]) == p["vacio"]
+
+
+# ----------------------------------------------------------------------------- 028
+
+_PENDIENTE = "Existe informacion de detraccion incompleta; pendiente completar datos"
+
+
+def _ecocel_de_prueba(db: Session) -> dict[str, Any]:
+    """Un cliente con la forma de ECOCEL: un servicio partido en dos proyectos (el vacío se
+    elimina con sus filas de bkproyectoxobjetoestudio), una factura anulada por NC, un contrato
+    por crear, una fecha de emisión y un entregable por corregir, una factura al crédito sin
+    cuotas y detracciones pendientes que ya tienen su constancia SPOT. Otro proyecto del
+    cliente queda fuera del lote."""
+    f.cargar_ubigeos(db)
+    cliente, otro = f.crear_cliente(db), f.crear_cliente(db)
+    monitoreo = f.crear_proyecto(db, cliente, nombre="MONITOREO VIEJO")
+    db.execute(
+        text(
+            "UPDATE proyectos SET IdLineaServicio = (SELECT IdLineaServicio "
+            "FROM cat_linea_servicio WHERE Codigo = 'AMBIENTAL') WHERE IdProyecto = :p"
+        ),
+        {"p": monitoreo},
+    )
+    anulado = f.crear_proyecto(db, cliente, nombre="CHACHAPOYAS VIEJO")
+    expedientes = f.crear_proyecto(db, cliente, nombre="CAJAMARCA VIEJO")
+    vacio = f.crear_proyecto(db, cliente, nombre="CAJAMARCA DUPLICADO ")  # espacio final
+    jaen = f.crear_proyecto(db, cliente, nombre="JAEN VIEJO")
+    fuera = f.crear_proyecto(db, cliente, nombre="FORTALEZA")
+
+    monitoreo1 = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=monitoreo)
+    monitoreo2 = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=monitoreo)
+    chachapoyas = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=anulado)
+    anulacion = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=anulado, codigo_sunat="07")
+    f.crear_nota_credito(db, id_nc=anulacion, id_factura=chachapoyas)
+    cajamarca = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=expedientes)
+    movida = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=vacio)
+    # Emitida el 10/01 según la base y el 12/01 según su PDF; su detracción es posterior.
+    emision = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=jaen, fecha=date(2026, 1, 10))
+    f.crear_detraccion(db, emision)
+    # Al crédito según su PDF; su detracción y la de otra factura están pendientes, aunque
+    # ya tienen su constancia SPOT.
+    credito = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=jaen)
+    spot = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=jaen)
+    for factura, constancia, observacion in (
+        (credito, "303939733", _PENDIENTE),
+        (spot, "282642709", None),
+    ):
+        detraccion = f.crear_detraccion(db, factura, estado="PENDIENTE")
+        db.execute(
+            text(
+                "UPDATE detracciones SET NumeroConstancia = :n, Observacion = :o "
+                "WHERE IdDetraccion = :d"
+            ),
+            {"n": constancia, "o": observacion, "d": detraccion},
+        )
+    ajena = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=fuera)
+
+    expediente = "EXPEDIENTE_INDIVIDUAL"
+    f.agregar_concepto(db, cajamarca, orden=1, entregable=f.entregable(db, "PAC", expediente))
+    f.agregar_concepto(db, movida, orden=1, entregable=f.entregable(db, "AMBIENTAL", expediente))
+    for fila, proyecto, objeto, estado in (
+        (910001, vacio, 1, "S"),
+        (910002, vacio, 4, "N"),
+        (910003, expedientes, 1, "S"),
+    ):
+        db.execute(
+            text(
+                "INSERT INTO bkproyectoxobjetoestudio "
+                "(IdProyectoxObjectoEstudio, IdProyecto, IdObjetoEstudio, Estado) "
+                "VALUES (:i, :p, :o, :e)"
+            ),
+            {"i": fila, "p": proyecto, "o": objeto, "e": estado},
+        )
+
+    comprobantes = {
+        "monitoreo1": monitoreo1,
+        "monitoreo2": monitoreo2,
+        "chachapoyas": chachapoyas,
+        "anulacion": anulacion,
+        "cajamarca": cajamarca,
+        "movida": movida,
+        "emision": emision,
+        "credito": credito,
+        "spot": spot,
+        "ajena": ajena,
+    }
+    n = {k: _numero(db, c) for k, c in comprobantes.items()}
+    t = {k: _total(db, c) for k, c in comprobantes.items()}
+    neto = {
+        1: t["monitoreo1"] + t["monitoreo2"],
+        2: t["chachapoyas"] - t["anulacion"],
+        3: t["cajamarca"] + t["movida"],
+        4: t["emision"] + t["credito"] + t["spot"],
+    }
+    neto_cliente = sum(neto.values(), t["ajena"])
+    valores = {
+        "tmp_ecocel_cliente": f"  ('{_ruc(db, cliente)}', {neto_cliente})",
+        "tmp_ecocel_proyecto": (
+            f"  (1, 'MONITOREO VIEJO', 'Monitoreo Oficial', 'AMBIENTAL', {neto[1]}),\n"
+            f"  (2, 'CHACHAPOYAS VIEJO', 'Chachapoyas Oficial', 'PAC', {neto[2]}),\n"
+            f"  (3, 'CAJAMARCA VIEJO', 'Cajamarca Oficial', 'PAC', {neto[3]}),\n"
+            f"  (4, 'JAEN VIEJO', 'Jaén Oficial', 'PAC', {neto[4]})"
+        ),
+        "tmp_ecocel_ubicacion": (
+            "  (1, '150101'), (2, '0801'), (2, '0813'), (3, '080101'), (3, '080108'), "
+            "(4, '08'), (4, '15')"
+        ),
+        "tmp_ecocel_eliminar": "  ('CAJAMARCA DUPLICADO')",
+        "tmp_ecocel_objeto_estudio": (
+            "  ('CAJAMARCA DUPLICADO', 1, 'S'), ('CAJAMARCA DUPLICADO', 4, 'N')"
+        ),
+        "tmp_ecocel_comprobante": (
+            f"  ('01', 'E001', {n['monitoreo1']}, 1, 'PRINCIPAL'), "
+            f"('01', 'E001', {n['monitoreo2']}, 1, 'PRINCIPAL'),\n"
+            f"  ('01', 'E001', {n['chachapoyas']}, 2, NULL), "
+            f"('07', 'E001', {n['anulacion']}, 2, NULL),\n"
+            f"  ('01', 'E001', {n['cajamarca']}, 3, NULL), "
+            f"('01', 'E001', {n['movida']}, 3, NULL),\n"
+            f"  ('01', 'E001', {n['emision']}, 4, NULL), ('01', 'E001', {n['credito']}, 4, NULL), "
+            f"('01', 'E001', {n['spot']}, 4, NULL)"
+        ),
+        "tmp_ecocel_contrato": (
+            "  (1, 'ECO-T-001', 'Objeto literal del contrato', '2018-03-20', '2018-03-21', "
+            f"NULL, {neto[1] - D('0.02')}, 'Suscrito bajo la razón social anterior.')"
+        ),
+        "tmp_ecocel_entregable": (
+            f"  ('01', 'E001', {n['movida']}, 'AMBIENTAL', 'EXPEDIENTE_INDIVIDUAL', 'PAC', "
+            "'EXPEDIENTE_INDIVIDUAL')"
+        ),
+        "tmp_ecocel_fecha": f"  ('E001', {n['emision']}, '2026-01-10', '2026-01-12')",
+        "tmp_ecocel_condicion": f"  ('E001', {n['credito']}, 'CREDITO')",
+        "tmp_ecocel_cuota": (
+            f"  ('E001', {n['credito']}, 1, '2026-02-15', {t['credito'] - D('142.00')})"
+        ),
+        "tmp_ecocel_detraccion": (
+            f"  ('E001', {n['credito']}, '303939733', 142.00, '2026-02-10', 142.00, 'CLIENTE'),\n"
+            f"  ('E001', {n['spot']}, '282642709', 142.00, '2026-01-20', 143.00, 'CLIENTE')"
+        ),
+    }
+    return {
+        "valores": valores,
+        "clientes": (cliente, otro),
+        "proyectos": {
+            "monitoreo": monitoreo,
+            "anulado": anulado,
+            "expedientes": expedientes,
+            "vacio": vacio,
+            "jaen": jaen,
+            "fuera": fuera,
+        },
+        "comprobantes": comprobantes,
+        "neto": neto,
+    }
+
+
+def _eventos_028(db: Session) -> list[tuple[str, str, str]]:
+    filas = db.execute(
+        text(
+            "SELECT Accion, Entidad, IdEntidad FROM aud_evento "
+            "WHERE Usuario = 'sistema:migracion_028' ORDER BY IdEvento"
+        )
+    ).tuples()
+    return list(filas.all())
+
+
+def _filas_bk(db: Session, id_proyecto: int) -> list[tuple[int, int, str | None]]:
+    filas = db.execute(
+        text(
+            "SELECT IdProyectoxObjectoEstudio, IdObjetoEstudio, Estado "
+            "FROM bkproyectoxobjetoestudio WHERE IdProyecto = :p ORDER BY 1"
+        ),
+        {"p": id_proyecto},
+    ).tuples()
+    return list(filas.all())
+
+
+def test_lote3_consolida_proyectos_crea_el_contrato_y_registra_las_detracciones(
+    db: Session,
+) -> None:
+    lote = _ecocel_de_prueba(db)
+    p, c = lote["proyectos"], lote["comprobantes"]
+    cliente = lote["clientes"][0]
+
+    _reaplicar(db, "028", valores=lote["valores"])
+
+    # Proyectos: nombre oficial y línea; el de fuera del lote no cambia; el vacío se elimina
+    # con su cliente y sus filas heredadas (las del proyecto que queda siguen).
+    filas = db.execute(
+        text(
+            "SELECT p.IdProyecto, p.Nombre, l.Codigo FROM proyectos p "
+            "LEFT JOIN cat_linea_servicio l ON l.IdLineaServicio = p.IdLineaServicio "
+            "WHERE p.IdProyecto IN :ids ORDER BY p.IdProyecto"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(p.values())},
+    ).tuples()
+    assert list(filas.all()) == [
+        (p["monitoreo"], "Monitoreo Oficial", "AMBIENTAL"),
+        (p["anulado"], "Chachapoyas Oficial", "PAC"),
+        (p["expedientes"], "Cajamarca Oficial", "PAC"),
+        (p["jaen"], "Jaén Oficial", "PAC"),
+        (p["fuera"], "FORTALEZA", None),
+    ]
+    sql_vinculos = "SELECT COUNT(*) FROM proyectoxcontratante WHERE IdProyecto = :p"
+    assert _valor(db, sql_vinculos, p=p["vacio"]) == 0
+    assert _filas_bk(db, p["vacio"]) == []
+    assert _filas_bk(db, p["expedientes"]) == [(910003, 1, "S")]
+    ubicaciones = db.execute(
+        text(
+            "SELECT IdProyecto, CodigoUbigeo FROM proyecto_ubicacion "
+            "WHERE IdProyecto IN :ids ORDER BY IdProyecto, CodigoUbigeo"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(p.values())},
+    ).tuples()
+    assert list(ubicaciones.all()) == [
+        (p["monitoreo"], "150101"),
+        (p["anulado"], "0801"),
+        (p["anulado"], "0813"),
+        (p["expedientes"], "080101"),
+        (p["expedientes"], "080108"),
+        (p["jaen"], "08"),
+        (p["jaen"], "15"),
+    ]
+
+    # Comprobantes: mismo ID; solo el del proyecto vacío cambia de proyecto.
+    assert _proyecto_de(db, c["movida"]) == p["expedientes"]
+    assert _proyecto_de(db, c["anulacion"]) == p["anulado"]
+    assert _proyecto_de(db, c["ajena"]) == p["fuera"]
+
+    # Contrato principal con el monto literal y sus 2 facturas.
+    contrato = db.execute(
+        text(
+            "SELECT IdContratoProyecto, IdContratante1, TipoContrato, NroDocumentoProyecto, "
+            "ObjetoContrato, FechaSuscripcion, FechaInicio, FechaFin, ImporteTotal, Moneda, "
+            "Observacion, Estado FROM contratosdeproyectos WHERE IdProyecto = :p"
+        ),
+        {"p": p["monitoreo"]},
+    ).one()
+    assert tuple(contrato[1:]) == (
+        cliente,
+        "PRINCIPAL",
+        "ECO-T-001",
+        "Objeto literal del contrato",
+        date(2018, 3, 20),
+        date(2018, 3, 21),
+        None,
+        lote["neto"][1] - D("0.02"),
+        "PEN",
+        "Suscrito bajo la razón social anterior.",
+        "A",
+    )
+    vinculadas = db.execute(
+        text("SELECT IdComprobante FROM comprobantespago WHERE IdContratoProyecto = :k"),
+        {"k": contrato[0]},
+    ).scalars()
+    assert sorted(vinculadas.all()) == sorted([c["monitoreo1"], c["monitoreo2"]])
+
+    # Entregable, fecha de emisión, crédito con su cuota y detracciones registradas.
+    entregable = "SELECT IdTipoEntregable FROM comprobanteconceptos WHERE IdComprobante = :c"
+    expediente_pac = f.entregable(db, "PAC", "EXPEDIENTE_INDIVIDUAL")
+    assert _valor(db, entregable, c=c["movida"]) == expediente_pac
+    emision = "SELECT FechaEmision FROM comprobantespago WHERE IdComprobante = :c"
+    assert _valor(db, emision, c=c["emision"]) == date(2026, 1, 12)
+    condicion = "SELECT CondicionPago FROM comprobantespago WHERE IdComprobante = :c"
+    assert _valor(db, condicion, c=c["credito"]) == "CREDITO"
+    cuotas = db.execute(
+        text(
+            "SELECT NumeroCuota, FechaVencimiento, Monto FROM comprobante_cuota "
+            "WHERE IdComprobante = :c"
+        ),
+        {"c": c["credito"]},
+    ).tuples()
+    assert list(cuotas.all()) == [(1, date(2026, 2, 15), _total(db, c["credito"]) - 142)]
+    detracciones = db.execute(
+        text(
+            "SELECT IdComprobante, Estado, NumeroConstancia, MontoDetraccion, MontoDepositado, "
+            "FechaDetraccion, DepositadoPor, Observacion FROM detracciones "
+            "WHERE IdComprobante IN (:a, :b) ORDER BY IdComprobante"
+        ),
+        {"a": c["credito"], "b": c["spot"]},
+    ).tuples()
+    assert list(detracciones.all()) == [
+        (
+            c["credito"],
+            "REGISTRADA",
+            "303939733",
+            D("142.00"),
+            D("142.00"),
+            date(2026, 2, 10),
+            "CLIENTE",
+            None,
+        ),
+        (
+            c["spot"],
+            "REGISTRADA",
+            "282642709",
+            D("142.00"),
+            D("143.00"),
+            date(2026, 1, 20),
+            "CLIENTE",
+            None,
+        ),
+    ]
+
+    bitacora = _bitacora(db, "028")
+    assert sorted((b[0], b[2]) for b in bitacora) == sorted(
+        [("H-13", "Nombre")] * 5  # 4 nombres oficiales y el proyecto eliminado
+        + [("H-13", "IdLineaServicio")] * 3  # el de monitoreo ya tenía su línea
+        + [("H-13", "CodigoUbigeo")] * 7
+        + [("H-13", "IdProyecto")]
+        + [("H-14", "ImporteTotal")]
+        + [("H-14", "IdContratoProyecto")] * 2
+        + [("H-13", "fila")] * 2
+        + [("H-13", "IdContratante")]
+        + [("CATALOGO", "IdTipoEntregable")]
+        + [("H-30", "FechaEmision")]
+        + [("H-18", "CondicionPago"), ("H-18", "FechaVencimiento y Monto")]
+        + [("H-22", "Estado")] * 2
+        + [("H-22", "FechaDetraccion")] * 2
+        + [("H-22", "MontoDepositado")] * 2
+        + [("H-21", "DepositadoPor")] * 2
+        + [("H-22", "Observacion")]
+    )
+    assert [b[1:] for b in bitacora if b[2] == "fila"] == [
+        (
+            f"proyecto {p['vacio']} objeto 1",
+            "fila",
+            "IdProyectoxObjectoEstudio=910001; IdObjetoEstudio=1; Estado=S",
+            None,
+        ),
+        (
+            f"proyecto {p['vacio']} objeto 4",
+            "fila",
+            "IdProyectoxObjectoEstudio=910002; IdObjetoEstudio=4; Estado=N",
+            None,
+        ),
+    ]
+    registro = f"01-E001-{_numero(db, c['emision'])}"
+    assert ("H-30", registro, "FechaEmision", "2026-01-10", "2026-01-12") in bitacora
+    eventos = _eventos_028(db)
+    assert sorted(e[:2] for e in eventos) == sorted(
+        [("ACTUALIZAR", "proyecto")] * 4
+        + [("ACTUALIZAR", "comprobante")]  # proyecto
+        + [("CREAR", "contrato")]
+        + [("ACTUALIZAR", "comprobante")] * 2  # contrato
+        + [("ELIMINAR", "proyecto")]
+        + [("ACTUALIZAR", "comprobante")] * 4  # entregable, fecha, condición y cuotas
+        + [("ACTUALIZAR", "detraccion")] * 2
+    )
+
+    def auditoria(accion: str, id_entidad: int) -> list[tuple[Any, Any]]:
+        filas = db.execute(
+            text(
+                "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_028' "
+                "AND Accion = :a AND IdEntidad = :i ORDER BY IdEvento"
+            ),
+            {"a": accion, "i": str(id_entidad)},
+        ).tuples()
+        return [(json.loads(a) if a else None, json.loads(d) if d else None) for a, d in filas]
+
+    assert auditoria("ELIMINAR", p["vacio"]) == [
+        (
+            {
+                "nombre": "CAJAMARCA DUPLICADO ",
+                "id_linea_servicio": None,
+                "clientes": [cliente],
+                "ubicaciones": [],
+            },
+            None,
+        )
+    ]
+    id_detraccion = "SELECT IdDetraccion FROM detracciones WHERE IdComprobante = :c"
+    assert auditoria("ACTUALIZAR", _valor(db, id_detraccion, c=c["credito"])) == [
+        (
+            {
+                "estado": "PENDIENTE",
+                "fecha_detraccion": None,
+                "monto_depositado": None,
+                "depositado_por": None,
+                "observacion": _PENDIENTE,
+            },
+            {
+                "estado": "REGISTRADA",
+                "fecha_detraccion": "2026-02-10",
+                "monto_depositado": "142.00",
+                "depositado_por": "CLIENTE",
+                "observacion": None,
+            },
+        )
+    ]
+    assert auditoria("ACTUALIZAR", c["credito"])[-1] == (
+        {"cuotas": []},
+        {"cuotas": [{"numero": 1, "vencimiento": "2026-02-15", "monto": "1038.00"}]},
+    )
+
+    # Idempotente: una segunda ejecución no cambia nada ni deja más rastros.
+    _reaplicar(db, "028", valores=lote["valores"])
+
+    assert len(_bitacora(db, "028")) == len(bitacora)
+    assert len(_eventos_028(db)) == len(eventos)
+    total_contratos = "SELECT COUNT(*) FROM contratosdeproyectos WHERE IdProyecto = :p"
+    assert _valor(db, total_contratos, p=p["monitoreo"]) == 1
+    total_cuotas = "SELECT COUNT(*) FROM comprobante_cuota WHERE IdComprobante = :c"
+    assert _valor(db, total_cuotas, c=c["credito"]) == 1
+
+
+def test_lote3_sin_su_cliente_no_hace_nada(db: Session) -> None:
+    proyecto = f.crear_proyecto(db, f.crear_cliente(db), nombre="DIA CAMINOS VECINALES CAJAMARCA")
+
+    _reaplicar(db, "028")  # datos reales: el RUC de ECOCEL no existe en la base de pruebas
+
+    assert _bitacora(db, "028") == []
+    assert _eventos_028(db) == []
+    assert _valor(db, "SELECT COUNT(*) FROM proyectos WHERE IdProyecto = :p", p=proyecto) == 1
+
+
+@pytest.mark.parametrize(
+    ("alterar", "mensaje"),
+    [
+        ("comprobante_fuera_del_lote", "tiene comprobantes que no figuran en el lote"),
+        ("objeto_distinto", "los objetos de estudio del proyecto a eliminar no son los"),
+        ("contrato_distinto", "ya existe con otro monto"),
+        ("numero_ocupado", "ya lo usa un contrato de otro proyecto"),
+        ("fecha_distinta", "la fecha de emisión de una factura no es la esperada"),
+        ("detraccion_antes_de_la_emision", "quedaría antes de la emisión"),
+        ("cuota_distinta", "ya tiene otras cuotas"),
+        ("cuota_sin_detraccion", "no suman el total menos la detracción"),
+        ("observacion_editada", "no tiene la constancia, el monto o el estado esperados"),
+        ("neto_distinto", "el facturado neto de un servicio no coincide"),
+        ("neto_del_cliente_distinto", "el facturado neto del cliente no coincide"),
+        ("nombre_desconocido", "algún proyecto no se encontró"),
+    ],
+)
+def test_lote3_se_detiene_si_los_datos_no_coinciden(
+    db: Session, alterar: str, mensaje: str
+) -> None:
+    lote = _ecocel_de_prueba(db)
+    valores = dict(lote["valores"])
+    p, c = lote["proyectos"], lote["comprobantes"]
+    cliente, otro = lote["clientes"]
+    if alterar == "comprobante_fuera_del_lote":
+        # De otro cliente del proyecto, para que el control del cliente no lo detecte antes.
+        db.execute(
+            text("INSERT INTO proyectoxcontratante (IdProyecto, IdContratante) VALUES (:p, :c)"),
+            {"p": p["jaen"], "c": otro},
+        )
+        f.crear_comprobante(db, id_cliente=otro, id_proyecto=p["jaen"])
+    elif alterar == "objeto_distinto":
+        db.execute(
+            text(
+                "UPDATE bkproyectoxobjetoestudio SET Estado = 'N' "
+                "WHERE IdProyectoxObjectoEstudio = 910001"
+            )
+        )
+    elif alterar == "contrato_distinto":
+        _contrato_principal(db, p["monitoreo"], cliente, "ECO-T-001")
+    elif alterar == "numero_ocupado":
+        _contrato_principal(db, p["fuera"], cliente, "ECOT001")
+    elif alterar == "fecha_distinta":
+        valores["tmp_ecocel_fecha"] = valores["tmp_ecocel_fecha"].replace(
+            "'2026-01-10'", "'2026-01-09'"
+        )
+    elif alterar == "detraccion_antes_de_la_emision":
+        db.execute(
+            text("UPDATE detracciones SET FechaDetraccion = '2026-01-11' WHERE IdComprobante = :c"),
+            {"c": c["emision"]},
+        )
+    elif alterar == "cuota_distinta":
+        db.execute(
+            text("UPDATE comprobantespago SET CondicionPago = 'CREDITO' WHERE IdComprobante = :c"),
+            {"c": c["credito"]},
+        )
+        db.execute(
+            text(
+                "INSERT INTO comprobante_cuota (IdComprobante, NumeroCuota, FechaVencimiento, "
+                "Monto) VALUES (:c, 1, '2026-03-01', 1038.00)"
+            ),
+            {"c": c["credito"]},
+        )
+    elif alterar == "cuota_sin_detraccion":
+        valores["tmp_ecocel_cuota"] = valores["tmp_ecocel_cuota"].replace("1038.00", "1180.00")
+    elif alterar == "observacion_editada":
+        db.execute(
+            text("UPDATE detracciones SET Observacion = 'Revisada' WHERE IdComprobante = :c"),
+            {"c": c["credito"]},
+        )
+    elif alterar == "neto_distinto":
+        valores["tmp_ecocel_proyecto"] = valores["tmp_ecocel_proyecto"].replace(
+            "'PAC', ", "'PAC', 1 + ", 1
+        )
+    elif alterar == "neto_del_cliente_distinto":
+        valores["tmp_ecocel_cliente"] = valores["tmp_ecocel_cliente"].replace(", ", ", 1 + ")
+    else:
+        valores["tmp_ecocel_proyecto"] = valores["tmp_ecocel_proyecto"].replace(
+            "JAEN VIEJO", "OTRO NOMBRE"
+        )
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "028", valores=valores)
+
+    assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
+    assert _bitacora(db, "028") == []
+    assert _eventos_028(db) == []
+    nombre = "SELECT Nombre FROM proyectos WHERE IdProyecto = :p"
+    assert _valor(db, nombre, p=p["jaen"]) == "JAEN VIEJO"
+    assert _valor(db, "SELECT COUNT(*) FROM proyectos WHERE IdProyecto = :p", p=p["vacio"]) == 1
+    assert len(_filas_bk(db, p["vacio"])) == 2
+    assert _proyecto_de(db, c["movida"]) == p["vacio"]
