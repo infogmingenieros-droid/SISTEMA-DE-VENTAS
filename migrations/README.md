@@ -68,6 +68,7 @@ uv run python -m app.herramientas.migrar --aplicar   # aplica las pendientes en 
 | 024 | Corrección del registro de un comprobante: el borrador guarda el comprobante que reemplazará al emitirse (`IdComprobanteCorregido`) y el motivo. |
 | 025 | Lote 1 (Naylamp y consorcios): nombre oficial, línea y ámbito de 10 proyectos; sus 10 contratos y la adenda de 11 Puentes; vínculo de 45 facturas con su contrato; entregable «Servicio PAC» en 11 Puentes y Puente Coishco. Bitácora y `aud_evento`. |
 | 026 | Cierre del lote 1: número exacto, objeto y observación del contrato de Fortaleza; entregable «Servicio PAC» en las 6 líneas de Juanjuí. Bitácora y `aud_evento`. |
+| 027 | Lote 2 (CESEL S.A.): nombre oficial, línea y ámbito de 6 proyectos; consolidación del Corredor Vial Apurímac - Cusco T3 ST3 (partido en 3 proyectos: uno se reutiliza para su EIA-SD y otro, vacío, se elimina); su contrato y 2 adendas con 9 facturas vinculadas; las NC E001-59 y E001-60 (tipo 13) pasan a modificar E001-231, con sus cuotas (H-04, H-18); entregables, 2 descripciones (H-29) y la fecha de una detracción (H-20). Bitácora y `aud_evento`. Diagnóstico previo de solo lectura: `docs/db/verificacion_lote2_cesel.sql`. |
 
 ## Prefijos de las tablas propias del sistema de ventas
 
