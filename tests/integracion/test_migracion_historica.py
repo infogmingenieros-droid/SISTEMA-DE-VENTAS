@@ -3206,3 +3206,470 @@ def test_lote6_no_separa_una_nota_de_credito_de_su_factura(db: Session) -> None:
     assert "una nota de crédito quedó con otro cliente o proyecto que su factura" in str(
         error.value.orig.args[1]  # type: ignore[union-attr]
     )
+
+
+# ----------------------------------------------------------------------------- 032
+
+_SIN_PREFIJO = "MONITOREO OCUPACIONAL: SONOMETRIA (1),ILUMINACION (3)."
+_SERVICIO_2018 = "Monitoreo 2018 (Propuesta PTE-2018-55)"
+
+
+def _linea_sst(db: Session, id_proyecto: int) -> None:
+    db.execute(
+        text(
+            "UPDATE proyectos SET IdLineaServicio = (SELECT IdLineaServicio "
+            "FROM cat_linea_servicio WHERE Codigo = 'SST') WHERE IdProyecto = :p"
+        ),
+        {"p": id_proyecto},
+    )
+
+
+def _vincular(db: Session, id_proyecto: int, id_cliente: int) -> None:
+    db.execute(
+        text("INSERT INTO proyectoxcontratante (IdProyecto, IdContratante) VALUES (:p, :c)"),
+        {"p": id_proyecto, "c": id_cliente},
+    )
+
+
+def _monitoreo_de_prueba(db: Session) -> dict[str, Any]:
+    """Dos clientes con la forma del lote 7, en un proyecto genérico de monitoreo que comparten
+    con otro cliente. Cada uno tiene un servicio anterior (fuera del lote) y su orden de servicio
+    del lote por registrar: adelanto (30 %) y final (70 %), con la descripción sin el texto del
+    PDF y la detracción registrada sin depositante ni código. El adelanto de uno está pagado."""
+    f.cargar_ubigeos(db)
+    sa = f.crear_cliente(db)
+    pc = f.crear_cliente(db, nombre="PACIFIC PRUEBA")
+    otro = f.crear_cliente(db)
+    generico = f.crear_proyecto(db, sa, nombre="MONITOREO GENERICO")
+    _vincular(db, generico, pc)
+    _vincular(db, generico, otro)
+    _linea_sst(db, generico)
+    monitoreo = f.entregable(db, "SST", "MONITOREO")
+
+    def factura(cliente: int, valor: Decimal = D("1000.00"), descripcion: str = "ANTERIOR") -> int:
+        nueva = f.crear_comprobante(db, id_cliente=cliente, id_proyecto=generico, valor_venta=valor)
+        f.agregar_concepto(
+            db,
+            nueva,
+            orden=1,
+            descripcion=descripcion,
+            entregable=monitoreo,
+            valor_unitario=valor,
+            clasificacion="SST-MONITOREO",
+        )
+        return nueva
+
+    c = {
+        "anterior_sa": factura(sa),
+        "anterior_pc": factura(pc),
+        "adelanto_sa": factura(sa, D("300.00"), _SIN_PREFIJO),
+        "final_sa": factura(sa, D("700.00"), _SIN_PREFIJO),
+        "adelanto_pc": factura(pc, D("300.00"), _SIN_PREFIJO),
+        "final_pc": factura(pc, D("700.00"), _SIN_PREFIJO),
+        "ajeno": factura(otro),
+    }
+    lote = ("adelanto_sa", "final_sa", "adelanto_pc", "final_pc")
+    montos = {"adelanto_sa": D("42.00"), "final_sa": D("99.00")}
+    montos |= {"adelanto_pc": D("42.00"), "final_pc": D("99.00")}
+    detracciones = {
+        clave: f.crear_detraccion(db, c[clave], monto=montos[clave], constancia=f"8903297{i}")
+        for i, clave in enumerate(lote)
+    }
+    for clave in lote:
+        _sin_depositante_ni_codigo(db, c[clave])
+    # El cliente pagó el adelanto menos la detracción: queda pagado antes y después.
+    f.registrar_pago(db, c["adelanto_sa"], monto=D("312.00"), fecha=date(2026, 1, 20))
+
+    n = {k: _numero(db, v) for k, v in c.items()}
+    t = {k: _total(db, v) for k, v in c.items()}
+    neto_sa = t["anterior_sa"] + t["adelanto_sa"] + t["final_sa"]
+    neto_pc = t["anterior_pc"] + t["adelanto_pc"] + t["final_pc"]
+    orden_sa, orden_pc = t["adelanto_sa"] + t["final_sa"], t["adelanto_pc"] + t["final_pc"]
+    casos = {"adelanto_sa": 1, "final_sa": 1, "adelanto_pc": 2, "final_pc": 2}
+    nuevas = {clave: f"PAGO {clave.upper()} SEGUN OS-{casos[clave]}, MONITOREO" for clave in lote}
+    valores = {
+        "tmp_mo_cliente": (
+            f"  ('SA', '{_ruc(db, sa)}', {neto_sa}),\n  ('PC', '{_ruc(db, pc)}', {neto_pc})"
+        ),
+        "tmp_mo_razon_social": "  ('PC', 'PACIFIC PRUEBA', 'PACIFIC PRUEBA S.A.C.')",
+        "tmp_mo_proyecto": (
+            f"  (1, 'MONITOREO GENERICO', '{_SERVICIO_2018}', 'SST', {orden_sa + orden_pc})"
+        ),
+        "tmp_mo_ubicacion": "  ('150101')",
+        "tmp_mo_contrato": (
+            f"  (1, 'SA', 'OS-1', 'Objeto ''uno''', '2026-01-10', '2026-01-10', '2026-01-20', "
+            f"{orden_sa}, 'Forma de pago: 30% adelanto.'),\n"
+            f"  (2, 'PC', 'OS-2', 'Objeto dos', '2026-01-10', NULL, NULL, {orden_pc}, NULL)"
+        ),
+        "tmp_mo_comprobante": ",\n".join(
+            f"  ('01', 'E001', {n[clave]}, {casos[clave]}, 'SST', 'MONITOREO')" for clave in lote
+        ),
+        "tmp_mo_descripcion": ",\n".join(
+            f"  ('01', 'E001', {n[clave]}, 1, '{_SIN_PREFIJO}', '{nuevas[clave]}')"
+            for clave in lote
+        ),
+        "tmp_mo_detraccion": ",\n".join(
+            f"  ('E001', {n[clave]}, '8903297{i}', 12.00, {montos[clave]}, '2026-01-16', "
+            f"{montos[clave]}, 'CLIENTE', '037', 'Operación 5{i}')"
+            for i, clave in enumerate(lote)
+        ),
+    }
+    return {
+        "valores": valores,
+        "clientes": {"sa": sa, "pc": pc, "otro": otro},
+        "generico": generico,
+        "comprobantes": c,
+        "numeros": n,
+        "detracciones": detracciones,
+        "descripciones": nuevas,
+        "casos": casos,
+    }
+
+
+def _eventos_032(db: Session) -> list[tuple[str, str, str]]:
+    filas = db.execute(
+        text(
+            "SELECT Accion, Entidad, IdEntidad FROM aud_evento "
+            "WHERE Usuario = 'sistema:migracion_032' ORDER BY IdEvento"
+        )
+    ).tuples()
+    return list(filas.all())
+
+
+def _proyecto_del_servicio(db: Session, lote: dict[str, Any], *, completo: bool = True) -> int:
+    """El proyecto del servicio creado antes (p. ej. desde la web)."""
+    k = lote["clientes"]
+    proyecto = f.crear_proyecto(db, k["sa"], nombre=_SERVICIO_2018)
+    if completo:
+        _vincular(db, proyecto, k["pc"])
+        _linea_sst(db, proyecto)
+        db.execute(
+            text("INSERT INTO proyecto_ubicacion (IdProyecto, CodigoUbigeo) VALUES (:p, '150101')"),
+            {"p": proyecto},
+        )
+    return proyecto
+
+
+def _razon_social(db: Session, id_cliente: int) -> str:
+    sql = "SELECT NombreEmpresa FROM contratantes WHERE IdContratante = :c"
+    return str(_valor(db, sql, c=id_cliente))
+
+
+def test_lote7_crea_el_proyecto_del_servicio_con_sus_ordenes_y_completa_los_datos(
+    db: Session,
+) -> None:
+    lote = _monitoreo_de_prueba(db)
+    k, c, n = lote["clientes"], lote["comprobantes"], lote["numeros"]
+    generico, casos = lote["generico"], lote["casos"]
+
+    _reaplicar(db, "032", valores=lote["valores"])
+
+    # Razón social de SUNAT (H-33); la del otro cliente no cambia.
+    assert _razon_social(db, k["pc"]) == "PACIFIC PRUEBA S.A.C."
+    assert _razon_social(db, k["sa"]).startswith("CLIENTE PRUEBA")
+
+    # Proyecto nuevo con su línea, su ámbito y los dos clientes; el genérico no cambia.
+    sql_proyecto = "SELECT IdProyecto FROM proyectos WHERE Nombre = :n"
+    nuevo = int(_valor(db, sql_proyecto, n=_SERVICIO_2018))
+    filas = db.execute(
+        text(
+            "SELECT p.IdProyecto, p.Nombre, l.Codigo, (SELECT GROUP_CONCAT(u.CodigoUbigeo) "
+            "FROM proyecto_ubicacion u WHERE u.IdProyecto = p.IdProyecto), "
+            "(SELECT GROUP_CONCAT(x.IdContratante ORDER BY x.IdContratante) "
+            "FROM proyectoxcontratante x WHERE x.IdProyecto = p.IdProyecto) FROM proyectos p "
+            "LEFT JOIN cat_linea_servicio l ON l.IdLineaServicio = p.IdLineaServicio "
+            "WHERE p.IdProyecto IN :ids ORDER BY p.IdProyecto"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": [generico, nuevo]},
+    ).tuples()
+    clientes = sorted([k["sa"], k["pc"]])
+    assert list(filas.all()) == [
+        (generico, "MONITOREO GENERICO", "SST", None, ",".join(map(str, sorted(k.values())))),
+        (nuevo, _SERVICIO_2018, "SST", "150101", ",".join(map(str, clientes))),
+    ]
+
+    # Una orden de servicio por cliente, en el proyecto nuevo.
+    contratos = db.execute(
+        text(
+            "SELECT IdContratante1, IdContratoProyecto, TipoContrato, NroDocumentoProyecto, "
+            "ObjetoContrato, FechaSuscripcion, FechaInicio, FechaFin, ImporteTotal, Moneda, "
+            "Observacion, Estado FROM contratosdeproyectos WHERE IdProyecto = :p"
+        ),
+        {"p": nuevo},
+    ).tuples()
+    ordenes = {fila[0]: fila[1:] for fila in contratos.all()}
+    assert {cliente: fila[1:] for cliente, fila in ordenes.items()} == {
+        k["sa"]: (
+            "PRINCIPAL",
+            "OS-1",
+            "Objeto 'uno'",
+            date(2026, 1, 10),
+            date(2026, 1, 10),
+            date(2026, 1, 20),
+            D("1180.00"),
+            "PEN",
+            "Forma de pago: 30% adelanto.",
+            "A",
+        ),
+        k["pc"]: (
+            "PRINCIPAL",
+            "OS-2",
+            "Objeto dos",
+            date(2026, 1, 10),
+            None,
+            None,
+            D("1180.00"),
+            "PEN",
+            None,
+            "A",
+        ),
+    }
+    orden = {1: ordenes[k["sa"]][0], 2: ordenes[k["pc"]][0]}
+
+    # Los 4 comprobantes del lote pasan al proyecto nuevo y a su orden, con su cliente, su
+    # entregable y la descripción de su PDF. Los demás siguen en el genérico.
+    comprobantes = db.execute(
+        text(
+            "SELECT c.IdComprobante, c.IdContratante, c.IdProyecto, c.IdContratoProyecto, "
+            "e.Codigo, cc.Descripcion FROM comprobantespago c "
+            "JOIN comprobanteconceptos cc ON cc.IdComprobante = c.IdComprobante "
+            "JOIN cat_tipo_entregable e ON e.IdTipoEntregable = cc.IdTipoEntregable "
+            "WHERE c.IdComprobante IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": list(c.values())},
+    ).tuples()
+    esperado = {
+        c["anterior_sa"]: (k["sa"], generico, None, "MONITOREO", "ANTERIOR"),
+        c["anterior_pc"]: (k["pc"], generico, None, "MONITOREO", "ANTERIOR"),
+        c["ajeno"]: (k["otro"], generico, None, "MONITOREO", "ANTERIOR"),
+    }
+    for clave, caso in casos.items():
+        cliente = k[clave.split("_")[1]]  # adelanto_sa -> sa
+        descripcion = lote["descripciones"][clave]
+        esperado[c[clave]] = (cliente, nuevo, orden[caso], "MONITOREO", descripcion)
+    assert {fila[0]: fila[1:] for fila in comprobantes.all()} == esperado
+
+    # Detracciones: depositadas por el cliente, código 037 y número de operación.
+    detracciones = db.execute(
+        text(
+            "SELECT IdComprobante, Estado, MontoDepositado, DepositadoPor, CodigoBienServicio, "
+            "Observacion FROM detracciones WHERE IdComprobante IN :ids ORDER BY IdComprobante"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": [c[clave] for clave in casos]},
+    ).tuples()
+    assert list(detracciones.all()) == [
+        (c["adelanto_sa"], "REGISTRADA", D("42.00"), "CLIENTE", "037", "Operación 50"),
+        (c["final_sa"], "REGISTRADA", D("99.00"), "CLIENTE", "037", "Operación 51"),
+        (c["adelanto_pc"], "REGISTRADA", D("42.00"), "CLIENTE", "037", "Operación 52"),
+        (c["final_pc"], "REGISTRADA", D("99.00"), "CLIENTE", "037", "Operación 53"),
+    ]
+    cobranza = saldos.cobranzas(db, ids=[c["adelanto_sa"]])[0].saldo
+    assert (cobranza.saldo, cobranza.estado, cobranza.detraccion_a_cargo) == (
+        D("0.00"),
+        "PAGADA",
+        "CLIENTE",
+    )
+
+    bitacora = _bitacora(db, "032")
+    assert sorted((b[0], b[2]) for b in bitacora) == sorted(
+        [("H-33", "NombreEmpresa")]
+        + [("H-13", "Nombre"), ("H-13", "IdLineaServicio"), ("H-13", "CodigoUbigeo")]
+        + [("H-13", "IdContratante")] * 2
+        + [("H-14", "ImporteTotal")] * 2
+        + [("H-13", "IdProyecto")] * 4
+        + [("H-14", "IdContratoProyecto")] * 4
+        + [("H-29", "Descripcion")] * 4
+        + [("H-21", "DepositadoPor")] * 4
+        + [("H-21", "CodigoBienServicio")] * 4
+        + [("H-21", "Observacion")] * 4
+    )
+    registro = f"01-E001-{n['final_pc']}"
+    pacific = ("H-33", f"cliente {k['pc']}", "NombreEmpresa")
+    assert (*pacific, "PACIFIC PRUEBA", "PACIFIC PRUEBA S.A.C.") in bitacora
+    assert ("H-13", registro, "IdProyecto", str(generico), str(nuevo)) in bitacora
+    assert ("H-14", registro, "IdContratoProyecto", None, str(orden[2])) in bitacora
+    descripcion = ("H-29", f"{registro} #1", "Descripcion", _SIN_PREFIJO)
+    assert (*descripcion, lote["descripciones"]["final_pc"]) in bitacora
+    eventos = _eventos_032(db)
+    assert sorted(e[:2] for e in eventos) == sorted(
+        [("ACTUALIZAR", "cliente"), ("CREAR", "proyecto")]
+        + [("CREAR", "contrato")] * 2
+        + [("ACTUALIZAR", "comprobante")] * 8  # proyecto y orden; descripción
+        + [("ACTUALIZAR", "detraccion")] * 4
+    )
+
+    def auditoria(entidad: str, id_entidad: int) -> tuple[Any, Any]:
+        fila = db.execute(
+            text(
+                "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_032' "
+                "AND Entidad = :e AND IdEntidad = :i ORDER BY IdEvento LIMIT 1"
+            ),
+            {"e": entidad, "i": str(id_entidad)},
+        ).one()
+        return (json.loads(fila[0]) if fila[0] else None), json.loads(fila[1])
+
+    linea_sst = _valor(db, "SELECT IdLineaServicio FROM cat_linea_servicio WHERE Codigo = 'SST'")
+    assert auditoria("cliente", k["pc"]) == (
+        {"nombre_empresa": "PACIFIC PRUEBA"},
+        {"nombre_empresa": "PACIFIC PRUEBA S.A.C."},
+    )
+    assert auditoria("proyecto", nuevo) == (
+        None,
+        {
+            "nombre": _SERVICIO_2018,
+            "id_linea_servicio": linea_sst,
+            "clientes": clientes,
+            "ubicaciones": ["150101"],
+        },
+    )
+    assert auditoria("comprobante", c["final_pc"]) == (
+        {"id_proyecto": generico, "id_contrato": None},
+        {"id_proyecto": nuevo, "id_contrato": orden[2]},
+    )
+    assert auditoria("detraccion", lote["detracciones"]["final_pc"]) == (
+        {"depositado_por": None, "codigo_bien_servicio": None, "observacion": None},
+        {"depositado_por": "CLIENTE", "codigo_bien_servicio": "037", "observacion": "Operación 53"},
+    )
+
+    # Idempotente: una segunda ejecución no cambia nada ni deja más rastros.
+    _reaplicar(db, "032", valores=lote["valores"])
+
+    assert len(_bitacora(db, "032")) == len(bitacora)
+    assert len(_eventos_032(db)) == len(eventos)
+    assert _valor(db, "SELECT COUNT(*) FROM proyectos WHERE Nombre = :n", n=_SERVICIO_2018) == 1
+    sql_contratos = "SELECT COUNT(*) FROM contratosdeproyectos WHERE IdProyecto = :p"
+    assert _valor(db, sql_contratos, p=nuevo) == 2
+
+
+def test_lote7_sin_sus_clientes_no_hace_nada(db: Session) -> None:
+    f.crear_proyecto(db, f.crear_cliente(db), nombre="MONITOREO OCUPACIONAL")
+
+    _reaplicar(db, "032")  # datos reales: los RUC del lote no existen en la base de pruebas
+
+    assert _bitacora(db, "032") == []
+    assert _eventos_032(db) == []
+    nombre = "Servicio de Monitoreo Ocupacional / SSOMA (Propuesta PTE-2018-55)"
+    assert _valor(db, "SELECT COUNT(*) FROM proyectos WHERE Nombre = :n", n=nombre) == 0
+
+
+@pytest.mark.parametrize(
+    ("alterar", "mensaje"),
+    [
+        ("cliente_faltante", "falta alguno de los clientes del lote"),
+        ("neto_del_cliente_distinto", "el facturado neto de un cliente no coincide"),
+        ("razon_social_distinta", "la razón social de un cliente no es la anterior ni la nueva"),
+        ("generico_desconocido", "el proyecto genérico no se encontró"),
+        ("proyecto_nuevo_incompleto", "el proyecto nuevo ya existe con otra línea"),
+        ("orden_en_otro_proyecto", "ya está registrada en otro proyecto"),
+        ("orden_con_otro_monto", "una orden de servicio ya existe con otro monto"),
+        ("comprobante_inexistente", "algún comprobante del lote no existe"),
+        ("comprobante_de_otro_cliente", "algún comprobante del lote es de otro cliente"),
+        ("comprobante_en_otro_proyecto", "no está en el proyecto genérico ni en el nuevo"),
+        ("comprobante_con_otro_contrato", "ya está vinculado a otro contrato"),
+        ("entregable_distinto", "tiene otro entregable"),
+        ("factura_con_nota_de_credito", "un comprobante del lote tiene notas de crédito"),
+        ("proyecto_nuevo_con_otro_comprobante", "el proyecto nuevo tiene comprobantes que no"),
+        ("orden_por_otro_monto", "no suman su importe total"),
+        ("neto_del_servicio_distinto", "el facturado neto del servicio no coincide"),
+        ("descripcion_distinta", "no tiene la descripción anterior ni la nueva"),
+        ("constancia_distinta", "no tiene la constancia, el cálculo, el depósito"),
+        ("depositante_distinto", "no tiene la constancia, el cálculo, el depósito"),
+    ],
+)
+def test_lote7_se_detiene_si_los_datos_no_coinciden(
+    db: Session, alterar: str, mensaje: str
+) -> None:
+    lote = _monitoreo_de_prueba(db)
+    valores = dict(lote["valores"])
+    k, c, n, generico = lote["clientes"], lote["comprobantes"], lote["numeros"], lote["generico"]
+
+    def ejecutar(sql: str, **parametros: Any) -> None:
+        db.execute(text(sql), parametros)
+
+    if alterar == "cliente_faltante":
+        valores["tmp_mo_cliente"] = valores["tmp_mo_cliente"].replace(
+            _ruc(db, k["pc"]), f.ruc_valido()
+        )
+    elif alterar == "neto_del_cliente_distinto":
+        ruc = _ruc(db, k["sa"])
+        valores["tmp_mo_cliente"] = valores["tmp_mo_cliente"].replace(
+            f"'{ruc}', ", f"'{ruc}', 1 + "
+        )
+    elif alterar == "razon_social_distinta":
+        ejecutar(
+            "UPDATE contratantes SET NombreEmpresa = 'OTRA' WHERE IdContratante = :c", c=k["pc"]
+        )
+    elif alterar == "generico_desconocido":
+        valores["tmp_mo_proyecto"] = valores["tmp_mo_proyecto"].replace("GENERICO", "OTRO")
+    elif alterar == "proyecto_nuevo_incompleto":
+        _proyecto_del_servicio(db, lote, completo=False)
+    elif alterar == "orden_en_otro_proyecto":
+        _contrato_principal(db, generico, k["sa"], "OS-1")
+    elif alterar == "orden_con_otro_monto":
+        _contrato_principal(db, _proyecto_del_servicio(db, lote), k["sa"], "OS-1")
+    elif alterar == "comprobante_inexistente":
+        valores["tmp_mo_comprobante"] = valores["tmp_mo_comprobante"].replace(
+            f"'E001', {n['final_pc']},", "'E001', 999999,"
+        )
+    elif alterar == "comprobante_de_otro_cliente":
+        valores["tmp_mo_comprobante"] = valores["tmp_mo_comprobante"].replace(
+            f"'E001', {n['final_sa']}, 1,", f"'E001', {n['final_sa']}, 2,"
+        )
+    elif alterar == "comprobante_en_otro_proyecto":
+        ejecutar(
+            "UPDATE comprobantespago SET IdProyecto = :p WHERE IdComprobante = :c",
+            p=f.crear_proyecto(db, k["sa"]),
+            c=c["final_sa"],
+        )
+    elif alterar == "comprobante_con_otro_contrato":
+        ejecutar(
+            "UPDATE comprobantespago SET IdContratoProyecto = :k WHERE IdComprobante = :c",
+            k=_contrato_principal(db, generico, k["sa"], "CT-WEB"),
+            c=c["final_sa"],
+        )
+    elif alterar == "entregable_distinto":
+        ejecutar(
+            "UPDATE comprobanteconceptos SET IdTipoEntregable = :e WHERE IdComprobante = :c",
+            e=f.entregable(db, "SST", "GENERAL"),
+            c=c["final_pc"],
+        )
+    elif alterar == "factura_con_nota_de_credito":
+        # Por S/ 0.00: el facturado neto del cliente no cambia.
+        nota = f.crear_comprobante(db, id_cliente=k["pc"], id_proyecto=generico, codigo_sunat="07")
+        f.crear_nota_credito(db, id_nc=nota, id_factura=c["final_pc"], montos=[D("0")])
+    elif alterar == "proyecto_nuevo_con_otro_comprobante":
+        # Una NC sin facturas: no cambia el facturado neto del cliente.
+        f.crear_comprobante(
+            db, id_cliente=k["sa"], id_proyecto=_proyecto_del_servicio(db, lote), codigo_sunat="07"
+        )
+    elif alterar == "orden_por_otro_monto":
+        valores["tmp_mo_contrato"] = valores["tmp_mo_contrato"].replace(
+            "'2026-01-20', ", "'2026-01-20', 1 + ", 1
+        )
+    elif alterar == "neto_del_servicio_distinto":
+        valores["tmp_mo_proyecto"] = valores["tmp_mo_proyecto"].replace("'SST', ", "'SST', 1 + ")
+    elif alterar == "descripcion_distinta":
+        ejecutar(
+            "UPDATE comprobanteconceptos SET Descripcion = 'OTRA' WHERE IdComprobante = :c",
+            c=c["adelanto_pc"],
+        )
+    elif alterar == "constancia_distinta":
+        ejecutar(
+            "UPDATE detracciones SET NumeroConstancia = '999999999' WHERE IdComprobante = :c",
+            c=c["final_sa"],
+        )
+    else:
+        ejecutar(
+            "UPDATE detracciones SET DepositadoPor = 'PROVEEDOR' WHERE IdComprobante = :c",
+            c=c["final_sa"],
+        )
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "032", valores=valores)
+
+    assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
+    assert _bitacora(db, "032") == []
+    assert _eventos_032(db) == []
+    assert _razon_social(db, k["pc"]) in ("PACIFIC PRUEBA", "OTRA")
+    proyecto = "SELECT IdProyecto FROM comprobantespago WHERE IdComprobante = :c"
+    assert _valor(db, proyecto, c=c["adelanto_sa"]) == generico
