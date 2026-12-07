@@ -33,6 +33,7 @@ Decisiones de Eleazar (2026-11-22):
 | Lote 3 | 028 | H-13, H-14, H-18, H-21, H-22, H-30 | ECOCEL Soluciones Ambientales: 7 proyectos con nombre oficial, línea y ámbito (9 ubicaciones). Los caminos vecinales de Cajamarca, partidos en 2 proyectos, quedan en el 25 con sus 4 facturas; el 22, vacío, se elimina con sus 4 filas de objetos de estudio. Contrato de Cerro Blanco (ECO-GG-CPS-18-001, S/ 13,011.86) con sus 4 facturas. E001-245 pasa a «Expedientes individuales» de PAC; E001-250 y E001-296 quedan con la fecha de su PDF; E001-293 y E001-303 son al crédito con su cuota; 9 detracciones pendientes quedan registradas con su constancia SPOT. Bitácora (80 cambios) y `aud_evento` (30 eventos, «sistema:migracion_028»). |
 | Lote 4 | 029 | H-09, H-13, H-14, H-18, H-21, H-22 | FCISA: 2 proyectos con nombre oficial (Vía Expresa Santa Rosa y Quebrada León) y el ámbito de Santa Rosa (3 distritos del Callao). Contrato principal de Santa Rosa (S/ 275,133.50, sin número) con E001-189 y E001-212; Quebrada León queda sin contrato. E001-195 pasa a «Expedientes individuales» de PAC; E001-189 es al contado y E001-195 y E001-212 al crédito con su cuota; la detracción de E001-212 queda registrada con su constancia SPOT y las 3, depositadas por el cliente con el código 022. El abono de E001-189 del 14/02/2022 pasa de S/ 10,529.00 a S/ 10,529.38 (operación 1061 del BBVA) y la factura queda pagada. Bitácora (27 cambios) y `aud_evento` (16 eventos, «sistema:migracion_029»). |
 | Lote 5 | 030 | H-09, H-13, H-18, H-23, H-31 | GBO Ingenieros: el proyecto de la Carretera Longitudinal de la Sierra PE-3N queda con su nombre oficial y ámbito en el departamento de Cajamarca, sin contrato (no hay contrato ni orden de servicio). E001-187, E001-257 y E001-258 son al contado; E001-187 registra la observación de su PDF, y la observación de su detracción no ubicada indica que el PDF no trae la leyenda SPOT. Los abonos de E001-257 y E001-258 registran su número de operación (1682 y 1696 del BBVA) y su canal. No se crean contratos, pagos ni constancias. Bitácora (11 cambios) y `aud_evento` (8 eventos, «sistema:migracion_030»). |
+| Lote 6 | 031 | H-13, H-14, H-18, H-21, H-31, H-32 | GEOCONSULT: los proyectos 29 (Huancayo - Izcuchaca, consorcio GEOCONSULT - PM PERU) y 23 (Evitamiento de Huancayo, consorcio EPCM - GEOCONSULT) quedan con su nombre oficial y su ámbito. Contrato principal del 29 (orden de servicio S/N, S/ 14,959.06) con E001-13, -14, -59 (anulada) y -60. E001-49 y su NC E001-6 pasan a EPCM CONSULTING con su dirección (H-32) y la dirección de EPCM copiada en el consorcio se desactiva. Los 15 comprobantes del 23 pasan de «Propuesta técnica» a «Trabajo de campo» (10) o «Servicio PAC» (5). E001-207 es al contado; E001-83 registra la observación de su PDF; las 5 detracciones registradas indican quién depositó (E001-176 es autodetracción) y su código. No se tocan pagos, depósitos ni constancias. Bitácora (44 cambios) y `aud_evento` (32 eventos, «sistema:migracion_031»). |
 
 Decisiones de la entrega 2 (Eleazar, 2026-11-23):
 - **Contratos (H-14):** el Excel no trae número ni fecha de suscripción, así que no se inventan contratos. Ventas los registra con los documentos reales a partir de la hoja de revisión, que tiene 105 facturas de 29 proyectos y 88 enlaces a constancias y expedientes. La hoja se generó fuera del repositorio porque contiene datos de clientes.
@@ -97,7 +98,58 @@ Decisiones del lote 5 (Eleazar, 2026-12-07, con los PDF de SUNAT y el estado de 
 - **Saldo:** no cambia. E001-257 y E001-258 están pagadas, porque cada abono es el neto. E001-187 no tiene ningún pago registrado: la API la muestra sin pago por S/ 9,346.00 (S/ 10,620.00 menos la detracción a cargo del cliente).
 - **Fuera del lote:** el proyecto 37 («…CAJAMARCA-SAN MARCOS», de otro cliente), con E001-188 emitida el mismo día que E001-187, no se toca.
 
-Para la revisión de Contabilidad: E001-83, E001-99 y E001-285 no superan S/ 700, pero su detracción figura pendiente o no ubicada. Su monto se calculó con la misma regla que la API. Hay que confirmar si la detracción procede, lo que ocurre si la operación total (el contrato) supera S/ 700. También E001-138 y E001-140: son servicios de S/ 1,180 con la detracción marcada como «no aplica». Y E001-220 (anulada): el Excel enlaza un documento de detracción con monto 0; el enlace quedó en la observación de su detracción.
+Decisiones del lote 6 (Eleazar, 2026-12-07, con los PDF de SUNAT, la orden de servicio firmada, las constancias SPOT y el estado de cuenta del BBVA de octubre de 2019; diagnóstico de solo lectura en `docs/db/verificacion_lote6_geoconsult.sql`):
+- **Proyecto 29 (consorcio GEOCONSULT - PM PERU, RUC 20602039723):**
+  - Pasa a «Elaboración del Estudio de Afectaciones Prediales - Estudio de Preinversión a Nivel de Perfil: Carretera Longitudinal de la Sierra, Tramo IV (Proyecto GE-006-17 Huancayo - Izcuchaca)».
+  - Ámbito: la provincia de Huancayo (1201) y el distrito de Izcuchaca (090108, en Huancavelica).
+  - Ya era PAC, y sus 5 comprobantes siguen como «Servicio PAC».
+- **Contrato del 29 (H-14):**
+  - Es la orden de servicio S/N (formato FOR-020 v03, proyecto GE_006_17), emitida el 23/10/2017 y firmada el 22/11/2017 bajo la razón social anterior (Geogismap Proyectos S.A.C.), por S/ 14,959.06 con IGV. No tiene número ni fechas de ejecución.
+  - Forma de pago: 30 % a la firma, 20 % por el informe de avance, 40 % por el informe del componente y 10 % por la aprobación del estudio.
+  - E001-13 (30 %), E001-14 (20 %) y E001-60 (40 %) suman S/ 13,463.16 (90.00 %). El 10 % de la aprobación (S/ 1,495.90) no se facturó.
+  - E001-59 (anulada por la NC E001-8 y reemitida como E001-60) también se vincula, con el criterio de los lotes 1 a 4. La NC no se vincula.
+- **Proyecto 23 (consorcio EPCM - GEOCONSULT, RUC 20602039448):** pasa a «Estudio Definitivo para la Construcción y Mejoramiento de la Vía de Evitamiento de Huancayo (Componente de Afectaciones Prediales y Trabajo de Campo)», con ámbito en la provincia de Huancayo. No tiene contrato.
+- **E001-49 y NC E001-6 (H-32, hallazgo nuevo):**
+  - El PDF de E001-49 es de EPCM CONSULTING SAC (RUC 20546233481, Cal. José Gonzales 668, Miraflores). Por eso se anuló («error de razón social») y se reemitió al día siguiente como E001-50, a nombre del consorcio. Es el mismo caso de E001-175 (EPCM CONSULTING, NC E001-46), reemitida como E001-176.
+  - La base tenía las dos a nombre del consorcio, con la dirección de EPCM CONSULTING copiada como dirección del consorcio.
+  - Pasan a EPCM CONSULTING con su dirección (la 128, del mismo texto). La copia del consorcio (la 60) se desactiva para que no aparezca al facturarle.
+  - No tenían pagos, ajustes, cuotas ni contrato, y el facturado neto de los dos clientes no cambia porque la factura está anulada.
+- **Entregables del 23 (catálogo):** antes figuraban como «Propuesta técnica». Según cada PDF quedan así:
+  - «Trabajo de campo»: E001-49, -50, -72, -73, -76, -83, -90 y -91, y las NC E001-6 y E001-14.
+  - «Servicio PAC»: E001-37, -175, -176 y -207, y la NC E001-46 (adelantos por el servicio del estudio definitivo).
+- **Condición de pago (H-18):** E001-207 es al contado. Las demás siguen sin condición porque sus PDF no la indican.
+- **Observación de E001-83 (H-31):** «COMPENSA CALCULO ERROR EN NC E001-14», literal del PDF.
+- **Detracciones (H-21):**
+  - El cliente depositó las de E001-13, -14, -60 y -207. La de E001-176 es autodetracción de GM, porque el cliente pagó el total.
+  - Las 5 quedan con el código 022. E001-176 y E001-207 llevan en la observación el número de operación de su constancia (1500086326 y 1650358619).
+  - La constancia, el monto y la fecha ya coincidían.
+  - Las 8 detracciones no ubicadas del 23 no cambian. La de E001-83 sigue no ubicada (no «no aplica») porque es parte de la operación de E001-76, que supera S/ 700.
+- **Saldo:** no cambia.
+  - El consorcio GEOCONSULT - PM PERU debe S/ 1.21 en céntimos.
+  - El consorcio EPCM - GEOCONSULT figura con S/ −1,448.90: el sobrepago de E001-76 y E001-83 (H-10) más céntimos.
+- **Fuera del lote (solo reportados, sin tocar pagos ni detracciones):**
+  - E001-76, E001-83 y la NC E001-14 (H-10):
+    - El valor de venta de E001-76 (S/ 25,354.48) era el importe pactado con IGV, y el total salió con el IGV encima (S/ 29,918.29).
+    - La NC E001-14 lo bajó a S/ 25,000.00, y E001-83 cobra los S/ 354.48 que descontó de más.
+    - El cliente pagó el 88 % de S/ 25,354.48: S/ 22,311.95 = 15,000.00 + 3,500.00 + 3,811.95.
+  - El estado de cuenta del BBVA de octubre de 2019 tiene un único abono el 10/10/2019: S/ 3,811.95, operación 183, concepto «PRESTAMO HCYO».
+    - La base lo registra como dos depósitos: el 314, de S/ 3,811.00 sin voucher (E001-76), y el 296, de S/ 901.95 (E001-83). Sobran S/ 901.00.
+    - Para el lote de pagos: un solo depósito de S/ 3,811.95, con S/ 3,500.00 aplicados a E001-76 y S/ 311.95 a E001-83.
+    - La detracción de E001-76 (S/ 3,590, calculada sobre S/ 29,918.29) se revisa con el extracto del Banco de la Nación: el cliente habría retenido S/ 3,000.00.
+  - Céntimos truncados en depósitos, para el lote de pagos:
+    - E001-14: S/ 2,692.00 frente a S/ 2,692.81.
+    - E001-60: S/ 5,265.00 frente a S/ 5,265.63.
+    - E001-76: S/ 3,811.00 frente a S/ 3,811.95.
+  - E001-73 figura con S/ 14,999.99 frente a los S/ 15,000.00 del PDF (H-27). La base calcula el IGV del valor de venta y, con 2 decimales, no hay valor de venta que dé S/ 15,000.00. El cliente pagó como si fuera S/ 15,000.00.
+  - Pagos anteriores a la emisión (H-08):
+    - E001-37: un día antes.
+    - E001-60: los pagos del 23/01/2019 corresponden a E001-59, emitida el 22/01 y reemitida.
+  - Vouchers:
+    - El del depósito 195 (E001-91) es un enlace a una hoja de cálculo.
+    - El del 291 (S/ 15,000.00, E001-76) es el mismo de los depósitos 52 y 294 (E001-79 de EPCM CONSULTING).
+  - GEOMETRICA (RUC 20563186314) y el proyecto vial de EPCM CONSULTING (55) no se tocan.
+
+Para la revisión de Contabilidad: E001-99 y E001-285 no superan S/ 700, pero su detracción figura pendiente o no ubicada. Su monto se calculó con la misma regla que la API. Hay que confirmar si la detracción procede, lo que ocurre si la operación total (el contrato) supera S/ 700. (E001-83 se resolvió en el lote 6: es parte de la operación de E001-76.) También E001-138 y E001-140: son servicios de S/ 1,180 con la detracción marcada como «no aplica». Y E001-220 (anulada): el Excel enlaza un documento de detracción con monto 0; el enlace quedó en la observación de su detracción.
 
 ## Comprobantes y tasas
 
@@ -118,6 +170,7 @@ Para la revisión de Contabilidad: E001-83, E001-99 y E001-285 no superan S/ 700
 | H-29 | Hay descripciones con caracteres perdidos, guardados como «?» (por ejemplo, guiones en E001-148 y E001-149), y la de E001-148 tenía copiado el tramo de E001-149. | Corregir con el texto del PDF de SUNAT (migración 027 para E001-148 y E001-149). |
 | H-30 | Hay fechas de emisión que no coinciden con el PDF de SUNAT: E001-250 (20/07/2024 en la base, 16/08/2024 en el PDF) y E001-296 (29/09/2025 en la base, 22/09/2025 en el PDF). | Corregir con la fecha del PDF, verificando que la detracción, las cuotas, las NC y los ajustes de la factura no queden antes de la emisión (migración 028). |
 | H-31 | Hay observaciones impresas en el PDF de SUNAT que faltan en el registro del comprobante (por ejemplo, E001-187: «1RO 30%- INFORME TECNICO N° 01»). | Registrarlas literales desde el PDF (migración 030). |
+| H-32 | Hay comprobantes registrados a nombre de un cliente distinto del de su PDF. E001-49 y su NC E001-6 son de EPCM CONSULTING SAC, pero figuraban en el consorcio EPCM - GEOCONSULT, con la dirección de EPCM CONSULTING copiada como dirección del consorcio. | Si no tienen pagos, ajustes, cuotas ni contrato, reasignar el comprobante y sus NC al cliente del PDF, con su dirección, y desactivar la dirección copiada (migración 031). |
 
 ## Notas de crédito
 
@@ -134,7 +187,7 @@ Para la revisión de Contabilidad: E001-83, E001-99 y E001-285 no superan S/ 700
 | H-07 | Un depósito tiene fecha 15/11/2028; lo más probable es que sea 2018. Paga la factura E001-44 (S/ 4,830.61), que por eso figura pendiente en los reportes con fecha de corte hasta que se corrija. | Corregir la fecha con sustento (voucher o estado de cuenta). |
 | H-08 | 41 depósitos tienen fecha anterior a la emisión de su factura (37 facturas): 35 dentro de los 30 días previos, que pueden ser pagos recibidos antes de emitir el comprobante, y 6 con más de 30 días (hasta 486), probablemente errores de fecha. | Revisar contra los estados de cuenta. El sistema no bloquea este caso en datos nuevos: puede tratarse de un pago anticipado. |
 | H-09 | Los 283 depósitos tienen vacíos el número de operación, el canal, la cuenta de destino y el voucher. | Completar desde el Excel (unos 260 enlaces a vouchers) y los estados de cuenta. |
-| H-10 | Hay sobrepagos (E001-34, E001-77 y E001-83, entre otros). La factura E001-83 compensa a la E001-76 (indicado por Gerencia). Con el saldo de la Fase 7, 6 facturas superan la tolerancia por S/ 8,908.41 en total: E001-34, E001-76, E001-77 (S/ 5,899.00, el mayor), E001-83, E001-246 y E001-301. | Registrar la compensación como ajuste de saldo (COMPENSACION, aprobado por Gerencia) y revisar los demás sobrepagos. |
+| H-10 | Hay sobrepagos (E001-34, E001-77 y E001-83, entre otros). La factura E001-83 compensa a la E001-76 (indicado por Gerencia). Con el saldo de la Fase 7, 6 facturas superan la tolerancia por S/ 8,908.41 en total: E001-34, E001-76, E001-77 (S/ 5,899.00, el mayor), E001-83, E001-246 y E001-301. En el lote 6 se vio que el sobrepago de E001-76 y E001-83 (S/ 1,448.47) no es real: el 10/10/2019 hubo un único abono del BBVA de S/ 3,811.95 (operación 183), registrado como dos depósitos (S/ 3,811.00 y S/ 901.95), y la detracción no ubicada de E001-76 se calculó sobre su total antes de la NC E001-14. También hay céntimos truncados en depósitos de E001-14, E001-60 y E001-76. | Registrar la compensación como ajuste de saldo (COMPENSACION, aprobado por Gerencia) y revisar los demás sobrepagos. Para E001-76 y E001-83 (lote de pagos): un solo depósito de S/ 3,811.95, aplicado S/ 3,500.00 a E001-76 y S/ 311.95 a E001-83, y la detracción de E001-76 según el extracto del Banco de la Nación. |
 | H-11 | Con el saldo de la Fase 7 hay 71 facturas con diferencias dentro de la tolerancia: 48 faltantes (S/ 24.36 en total) y 23 excedentes (S/ 4.25). Además, en 23 facturas el cliente pagó el total y la detracción corresponde a GM (autodetracción). En 18 ya está registrada. | Registrar ajustes de saldo (REDONDEO o COMISION_BANCARIA) dentro de la tolerancia aprobada, y marcar como PROVEEDOR las constancias de autodetracción (H-21). |
 | H-24 | Dos depósitos tienen saldo sin aplicar (S/ 3,240.60 en total). | Aplicarlo a la factura que corresponda o registrar su destino (devolución o compensación). |
 | H-25 | La única regularización histórica (LIQUIDACION, S/ 21,636.27) no tiene fecha, documento de sustento ni aprobador. La migración 014 la dejó APROBADA. | Completar la fecha y el enlace al documento de liquidación. |
