@@ -8158,3 +8158,439 @@ def test_lote13_se_detiene_si_los_datos_no_coinciden(
     assert _valor(db, sql_nombre, p=proyectos["colquemarca"]) == "COLQUEMARCA VIEJO"
     sql_proyecto = "SELECT IdProyecto FROM comprobantespago WHERE IdComprobante = :c"
     assert _valor(db, sql_proyecto, c=facturas["epp"]) == proyectos["cursos"]
+
+
+# ----------------------------------------------------------------------------- 039
+
+_L14_ANULADA = "Factura anulada: la detracción no aplica (migración histórica, H-02)."
+_L14_MENOR = "Monto menor a S/ 700 (prueba)."
+_L14_COMPRA = "La constancia era de una compra de GM (prueba)."
+_L14_CODIGO = "La constancia consigna el código 027 (prueba)."
+_L14_POR_GM = "Constancia pagada por GM (prueba)."
+_L14_CUENTA = f"{_L14_ANULADA} Cuenta del BN mal digitada (prueba)."
+_L14_VACIA = (None,) * 7  # constancia, fecha, monto, depositado, depositante, porcentaje y código
+
+
+def _detraccion_l14(db: Session, id_factura: int) -> tuple[Any, ...]:
+    fila = db.execute(
+        text(
+            "SELECT Estado, NumeroConstancia, FechaDetraccion, MontoDetraccion, MontoDepositado, "
+            "DepositadoPor, PorcentajeDetraccion, CodigoBienServicio, Observacion "
+            "FROM detracciones WHERE IdComprobante = :c"
+        ),
+        {"c": id_factura},
+    ).one_or_none()
+    return () if fila is None else tuple(fila)
+
+
+def _id_detraccion(db: Session, id_factura: int) -> int:
+    sql = "SELECT IdDetraccion FROM detracciones WHERE IdComprobante = :c"
+    return int(_valor(db, sql, c=id_factura))
+
+
+def _tipo_operacion(db: Session, id_factura: int) -> str | None:
+    sql = "SELECT TipoOperacion FROM comprobantespago WHERE IdComprobante = :c"
+    valor = _valor(db, sql, c=id_factura)
+    return None if valor is None else str(valor)
+
+
+def _lote14_de_prueba(db: Session) -> dict[str, Any]:
+    """Tres clientes con la forma del lote 14. Registradas sin depositante ni código: pagadas
+    por el neto (una con céntimos en su constancia), por el total (autodetracción) o por el neto
+    con la constancia pagada por GM (queda sin depositante). Pendientes que no superan el mínimo
+    y que el cliente pagó completas (una con la constancia de una compra de GM). Una no ubicada
+    y un curso (sin detracción) anulados, y una anulada con su observación."""
+    clientes = {clave: f.crear_cliente(db) for clave in ("a", "b", "c")}
+
+    def factura(cliente: str, valor: str = "1000.00") -> int:
+        return f.crear_comprobante(db, id_cliente=clientes[cliente], valor_venta=D(valor))
+
+    facturas = {
+        "centimos": factura("a"),
+        "cliente": factura("a"),
+        "gm": factura("b"),
+        "pendiente": factura("b"),
+        "chica": factura("b", "500.00"),
+        "compra": factura("c", "50.00"),
+        "anulada": factura("c"),
+        "curso": factura("c", "300.00"),
+        "anulada_obs": factura("c"),
+    }
+    notas = {}
+    for clave in ("anulada", "curso", "anulada_obs"):
+        valor = "300.00" if clave == "curso" else "1000.00"
+        notas[clave] = f.crear_comprobante(
+            db, id_cliente=clientes["c"], codigo_sunat="07", valor_venta=D(valor)
+        )
+        f.crear_nota_credito(db, id_nc=notas[clave], id_factura=facturas[clave])
+    ajena = f.crear_comprobante(db, id_cliente=f.crear_cliente(db))
+    f.crear_detraccion(db, ajena, constancia="CONST-Z1")
+    _sin_depositante_ni_codigo(db, ajena)
+
+    for clave, constancia in (
+        ("centimos", "CONST-A1"),
+        ("cliente", "CONST-A2"),
+        ("gm", "CONST-B1"),
+        ("pendiente", "CONST-B2"),
+    ):
+        f.crear_detraccion(db, facturas[clave], constancia=constancia)
+        _sin_depositante_ni_codigo(db, facturas[clave])
+    f.crear_detraccion(db, facturas["chica"], estado="PENDIENTE", monto=D("71.00"))
+    f.crear_detraccion(db, facturas["compra"], estado="PENDIENTE", monto=D("7.00"))
+    f.crear_detraccion(db, facturas["anulada"], estado="NO_UBICADA")
+    f.crear_detraccion(db, facturas["anulada_obs"], estado="NO_APLICA")
+
+    def ejecutar(sql: str, **parametros: Any) -> None:
+        db.execute(text(sql), parametros)
+
+    ejecutar(
+        "UPDATE detracciones SET NumeroConstancia = 'CONST-C1', FechaDetraccion = '2026-01-20' "
+        "WHERE IdComprobante = :c",
+        c=facturas["compra"],
+    )
+    ejecutar(
+        "UPDATE detracciones SET Observacion = :o WHERE IdComprobante = :c",
+        o=_L14_ANULADA,
+        c=facturas["anulada_obs"],
+    )
+    for clave, tipo in (("chica", "0101"), ("compra", "1001")):
+        ejecutar(
+            "UPDATE comprobantespago SET TipoOperacion = :t WHERE IdComprobante = :c",
+            t=tipo,
+            c=facturas[clave],
+        )
+
+    total = _total(db, facturas["centimos"])  # 1180.00, igual en las de S/ 1,000 de valor
+    neto = total - D("142.00")
+    for clave, monto in (
+        ("centimos", neto),
+        ("cliente", neto),
+        ("gm", total),
+        ("pendiente", neto),
+        ("chica", _total(db, facturas["chica"])),
+        ("compra", _total(db, facturas["compra"])),
+    ):
+        f.registrar_pago(db, facturas[clave], monto=monto, fecha=date(2026, 1, 20))
+    f.registrar_pago(db, ajena, monto=neto, fecha=date(2026, 1, 20))
+
+    n = {clave: _numero(db, id_factura) for clave, id_factura in facturas.items()}
+    ruc = {clave: _ruc(db, id_cliente) for clave, id_cliente in clientes.items()}
+
+    def registrada(clave: str, cliente: str, constancia: str, nuevo: str, por: str) -> str:
+        return (
+            f"  ('E001', {n[clave]}, '{ruc[cliente]}', '{constancia}', '2026-01-16', 142.00, "
+            f"142.00, {nuevo}, {por})"
+        )
+
+    valores = {
+        "tmp_l14_no_aplica": ",\n".join(
+            [
+                f"  ('E001', {n['chica']}, '{ruc['b']}', 'PENDIENTE', NULL, NULL, 71.00, 12.00, "
+                f"'022', '0101', '0101', NULL, '{_L14_MENOR}')",
+                f"  ('E001', {n['compra']}, '{ruc['c']}', 'PENDIENTE', 'CONST-C1', '2026-01-20', "
+                f"7.00, 12.00, '022', '1001', '0101', NULL, '{_L14_COMPRA}')",
+                f"  ('E001', {n['anulada']}, '{ruc['c']}', 'NO_UBICADA', NULL, NULL, 142.00, "
+                f"12.00, '022', NULL, NULL, NULL, '{_L14_ANULADA}')",
+            ]
+        ),
+        "tmp_l14_sin_fila": f"  ('E001', {n['curso']}, '{ruc['c']}')",
+        "tmp_l14_registrada": ",\n".join(
+            [
+                registrada("centimos", "a", "CONST-A1", "142.36", "'CLIENTE', NULL, '022'"),
+                registrada("cliente", "a", "CONST-A2", "142.00", "'CLIENTE', NULL, '037'"),
+                registrada("gm", "b", "CONST-B1", "142.00", "'PROVEEDOR', NULL, '022'"),
+                registrada("pendiente", "b", "CONST-B2", "142.00", "NULL, NULL, '022'"),
+            ]
+        ),
+        "tmp_l14_observacion": ",\n".join(
+            [
+                f"  ('E001', {n['cliente']}, '{ruc['a']}', 'H-37', NULL, '{_L14_CODIGO}')",
+                f"  ('E001', {n['pendiente']}, '{ruc['b']}', 'H-21', NULL, '{_L14_POR_GM}')",
+                f"  ('E001', {n['anulada_obs']}, '{ruc['c']}', 'H-37', '{_L14_ANULADA}', "
+                f"'{_L14_CUENTA}')",
+            ]
+        ),
+    }
+    return {
+        "valores": valores,
+        "clientes": clientes,
+        "facturas": facturas,
+        "notas": notas,
+        "ajena": ajena,
+        "numeros": n,
+        "rucs": ruc,
+    }
+
+
+def _eventos_039(db: Session) -> list[tuple[str, str, str]]:
+    filas = db.execute(
+        text(
+            "SELECT Accion, Entidad, IdEntidad FROM aud_evento "
+            "WHERE Usuario = 'sistema:migracion_039' ORDER BY IdEvento"
+        )
+    ).tuples()
+    return list(filas.all())
+
+
+def test_lote14_depura_y_completa_las_detracciones_y_solo_mueve_los_centimos(
+    db: Session,
+) -> None:
+    lote = _lote14_de_prueba(db)
+    facturas, n = lote["facturas"], lote["numeros"]
+    ids = [*facturas.values(), lote["ajena"]]
+    antes = {i: _cobranza(db, i) for i in ids}
+    ajena = _detraccion_l14(db, lote["ajena"])
+
+    _reaplicar(db, "039", valores=lote["valores"])
+
+    # «No aplica» (H-36): sin constancia, fecha, monto, porcentaje ni código.
+    assert _detraccion_l14(db, facturas["chica"]) == ("NO_APLICA", *_L14_VACIA, _L14_MENOR)
+    assert _detraccion_l14(db, facturas["compra"]) == ("NO_APLICA", *_L14_VACIA, _L14_COMPRA)
+    assert _detraccion_l14(db, facturas["anulada"]) == ("NO_APLICA", *_L14_VACIA, _L14_ANULADA)
+    assert _tipo_operacion(db, facturas["compra"]) == "0101"
+    assert _tipo_operacion(db, facturas["chica"]) == "0101"
+    # H-02: el curso anulado recibe su detracción.
+    assert _detraccion_l14(db, facturas["curso"]) == ("NO_APLICA", *_L14_VACIA, _L14_ANULADA)
+    # H-21: depositante, código y céntimos de la constancia; H-37: observaciones.
+    deposito = date(2026, 1, 16)
+    assert _detraccion_l14(db, facturas["centimos"]) == (
+        "REGISTRADA", "CONST-A1", deposito, D("142.00"), D("142.36"), "CLIENTE", D("12.00"),
+        "022", None,
+    )  # fmt: skip
+    assert _detraccion_l14(db, facturas["cliente"]) == (
+        "REGISTRADA", "CONST-A2", deposito, D("142.00"), D("142.00"), "CLIENTE", D("12.00"),
+        "037", _L14_CODIGO,
+    )  # fmt: skip
+    assert _detraccion_l14(db, facturas["gm"]) == (
+        "REGISTRADA", "CONST-B1", deposito, D("142.00"), D("142.00"), "PROVEEDOR", D("12.00"),
+        "022", None,
+    )  # fmt: skip
+    assert _detraccion_l14(db, facturas["pendiente"]) == (
+        "REGISTRADA", "CONST-B2", deposito, D("142.00"), D("142.00"), None, D("12.00"), "022",
+        _L14_POR_GM,
+    )  # fmt: skip
+    assert _detraccion_l14(db, facturas["anulada_obs"]) == ("NO_APLICA", *_L14_VACIA, _L14_CUENTA)
+    assert _detraccion_l14(db, lote["ajena"]) == ajena
+
+    # Solo cambia el saldo de la factura con céntimos en su constancia.
+    despues = {i: _cobranza(db, i) for i in ids}
+    assert [i for i in ids if despues[i][:2] != antes[i][:2]] == [facturas["centimos"]]
+    assert antes[facturas["centimos"]][:2] == (D("0.00"), "PAGADA")
+    assert despues[facturas["centimos"]][:2] == (D("-0.36"), "SOBREPAGADA")
+    # Las que pasan a «no aplica» dejan de tener detracción a cargo de alguien (era GM, por
+    # cercanía de lo pagado); el descuento sigue en cero.
+    for clave in ("chica", "compra"):
+        assert antes[facturas[clave]][2:] == ("PROVEEDOR", D("0.00"))
+        assert despues[facturas[clave]][2:] == (None, D("0.00"))
+
+    def r(clave: str) -> str:
+        return f"01-E001-{n[clave]}"
+
+    bitacora = [
+        ("H-36", r("chica"), "Estado", "PENDIENTE", "NO_APLICA"),
+        ("H-36", r("chica"), "MontoDetraccion", "71.00", None),
+        ("H-36", r("chica"), "PorcentajeDetraccion", "12.00", None),
+        ("H-36", r("chica"), "CodigoBienServicio", "022", None),
+        ("H-36", r("chica"), "Observacion", None, _L14_MENOR),
+        ("H-36", r("compra"), "Estado", "PENDIENTE", "NO_APLICA"),
+        ("H-36", r("compra"), "NumeroConstancia", "CONST-C1", None),
+        ("H-36", r("compra"), "FechaDetraccion", "2026-01-20", None),
+        ("H-36", r("compra"), "MontoDetraccion", "7.00", None),
+        ("H-36", r("compra"), "PorcentajeDetraccion", "12.00", None),
+        ("H-36", r("compra"), "CodigoBienServicio", "022", None),
+        ("H-36", r("compra"), "Observacion", None, _L14_COMPRA),
+        ("H-36", r("anulada"), "Estado", "NO_UBICADA", "NO_APLICA"),
+        ("H-36", r("anulada"), "MontoDetraccion", "142.00", None),
+        ("H-36", r("anulada"), "PorcentajeDetraccion", "12.00", None),
+        ("H-36", r("anulada"), "CodigoBienServicio", "022", None),
+        ("H-36", r("anulada"), "Observacion", None, _L14_ANULADA),
+        ("H-03", r("compra"), "TipoOperacion", "1001", "0101"),
+        ("H-21", r("centimos"), "DepositadoPor", None, "CLIENTE"),
+        ("H-21", r("centimos"), "CodigoBienServicio", None, "022"),
+        ("H-21", r("centimos"), "MontoDepositado", "142.00", "142.36"),
+        ("H-21", r("cliente"), "DepositadoPor", None, "CLIENTE"),
+        ("H-21", r("cliente"), "CodigoBienServicio", None, "037"),
+        ("H-21", r("gm"), "DepositadoPor", None, "PROVEEDOR"),
+        ("H-21", r("gm"), "CodigoBienServicio", None, "022"),
+        ("H-21", r("pendiente"), "CodigoBienServicio", None, "022"),
+        ("H-37", r("cliente"), "Observacion", None, _L14_CODIGO),
+        ("H-21", r("pendiente"), "Observacion", None, _L14_POR_GM),
+        ("H-37", r("anulada_obs"), "Observacion", _L14_ANULADA, _L14_CUENTA),
+        ("H-02", r("curso"), "Estado", None, "NO_APLICA"),
+    ]
+    assert _bitacora(db, "039") == bitacora
+
+    def d(clave: str) -> str:
+        return str(_id_detraccion(db, facturas[clave]))
+
+    eventos = [
+        ("ACTUALIZAR", "detraccion", d("chica")),
+        ("ACTUALIZAR", "detraccion", d("compra")),
+        ("ACTUALIZAR", "detraccion", d("anulada")),
+        ("ACTUALIZAR", "comprobante", str(facturas["compra"])),
+        ("ACTUALIZAR", "detraccion", d("centimos")),
+        ("ACTUALIZAR", "detraccion", d("cliente")),
+        ("ACTUALIZAR", "detraccion", d("gm")),
+        ("ACTUALIZAR", "detraccion", d("pendiente")),
+        ("ACTUALIZAR", "detraccion", d("anulada_obs")),
+        ("CREAR", "detraccion", d("curso")),
+    ]
+    assert _eventos_039(db) == eventos
+    # Mismo formato que la API: solo los campos que cambian, con montos y fechas como texto.
+    cambio = db.execute(
+        text(
+            "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_039' "
+            "AND Entidad = 'detraccion' AND IdEntidad = :i"
+        ),
+        {"i": d("centimos")},
+    ).one()
+    assert json.loads(cambio.Antes) == {
+        "depositado_por": None,
+        "codigo_bien_servicio": None,
+        "monto_depositado": "142.00",
+    }
+    assert json.loads(cambio.Despues) == {
+        "depositado_por": "CLIENTE",
+        "codigo_bien_servicio": "022",
+        "monto_depositado": "142.36",
+    }
+    creado = db.execute(
+        text(
+            "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_039' "
+            "AND Accion = 'CREAR'"
+        )
+    ).one()
+    assert creado.Antes is None
+    assert json.loads(creado.Despues) == {
+        "id_comprobante": facturas["curso"],
+        "estado": "NO_APLICA",
+        "observacion": _L14_ANULADA,
+    }
+
+    # Idempotente: la segunda vez no cambia nada ni repite la bitácora o la auditoría.
+    fotos = {i: _detraccion_l14(db, i) for i in ids}
+    _reaplicar(db, "039", valores=lote["valores"])
+    assert _bitacora(db, "039") == bitacora
+    assert _eventos_039(db) == eventos
+    assert {i: _detraccion_l14(db, i) for i in ids} == fotos
+    assert {i: _cobranza(db, i) for i in ids} == despues
+
+
+def test_lote14_sin_sus_clientes_no_hace_nada(db: Session) -> None:
+    # Una registrada sin depositante ni código de otro cliente con el número de una del lote.
+    factura = f.crear_comprobante(db, id_cliente=f.crear_cliente(db))
+    f.crear_detraccion(db, factura, constancia="CONST-X1")
+    _sin_depositante_ni_codigo(db, factura)
+    antes = _detraccion_l14(db, factura)
+    n = _numero(db, factura)
+    valores = {  # los RUC del lote son los reales: no existen en la base de pruebas
+        "tmp_l14_registrada": (
+            f"  ('E001', {n}, '20570763564', 'CONST-X1', '2026-01-16', 142.00, 142.00, 142.36, "
+            "'CLIENTE', NULL, '022')"
+        ),
+        "tmp_l14_observacion": f"  ('E001', {n}, '20570763564', 'H-37', NULL, 'OTRA')",
+    }
+
+    _reaplicar(db, "039", valores=valores)
+
+    assert _bitacora(db, "039") == []
+    assert _eventos_039(db) == []
+    assert _detraccion_l14(db, factura) == antes
+
+
+@pytest.mark.parametrize(
+    ("alterar", "mensaje"),
+    [
+        ("falta_un_cliente", "falta alguno de los clientes del lote"),
+        ("factura_de_otro_cliente", "no existe o es de otro cliente"),
+        ("observacion_sin_detraccion", "por registrar no tiene detracción"),
+        ("no_aplica_con_otro_monto", "no tiene los datos del diagnóstico"),
+        ("no_aplica_conciliada", "está conciliada con el extracto del BN"),
+        ("no_aplica_sobre_el_minimo", "no está anulada y supera el mínimo"),
+        ("api_descuenta_la_detraccion", "la API descuenta la detracción"),
+        ("tipo_de_operacion_distinto", "no tiene el tipo de operación anterior ni el nuevo"),
+        ("curso_con_otra_detraccion", "no está anulada o ya tiene otra detracción"),
+        ("registrada_con_otra_constancia", "no tiene la constancia, la fecha o el monto"),
+        ("registrada_con_otro_depositante", "otro depositado, otro depositante u otro código"),
+        ("depositado_fuera_de_centimos", "difiere de la detracción en S/ 1 o más"),
+        ("depositante_que_la_api_no_deduce", "no es el que la API deduce de lo pagado"),
+        ("codigo_sin_tasa", "no tiene en par_tasa la tasa de su detracción"),
+        ("observacion_distinta", "ya tiene otra observación"),
+    ],
+)
+def test_lote14_se_detiene_si_los_datos_no_coinciden(
+    db: Session, alterar: str, mensaje: str
+) -> None:
+    lote = _lote14_de_prueba(db)
+    valores = dict(lote["valores"])
+    facturas, n, ruc = lote["facturas"], lote["numeros"], lote["rucs"]
+
+    def ejecutar(sql: str, **parametros: Any) -> None:
+        db.execute(text(sql), parametros)
+
+    def reemplazar(tabla: str, antes: str, despues: str) -> None:
+        assert valores[tabla].count(antes) == 1
+        valores[tabla] = valores[tabla].replace(antes, despues)
+
+    def detraccion(clave: str, asignacion: str) -> None:
+        sql = "UPDATE detracciones SET {} WHERE IdComprobante = :c"
+        ejecutar(sql.format(asignacion), c=facturas[clave])
+
+    if alterar == "falta_un_cliente":
+        reemplazar("tmp_l14_sin_fila", f"'{ruc['c']}'", "'10000000001'")
+    elif alterar == "factura_de_otro_cliente":
+        reemplazar(
+            "tmp_l14_registrada", f"{n['centimos']}, '{ruc['a']}'", f"{n['centimos']}, '{ruc['b']}'"
+        )
+    elif alterar == "observacion_sin_detraccion":
+        valores["tmp_l14_observacion"] += (
+            f",\n  ('E001', {n['curso']}, '{ruc['c']}', 'H-37', NULL, 'X')"
+        )
+    elif alterar == "no_aplica_con_otro_monto":
+        detraccion("chica", "MontoDetraccion = 70.00")
+    elif alterar == "no_aplica_conciliada":
+        id_usuario, _ = f.crear_usuario(db)
+        ejecutar(
+            "INSERT INTO tes_movimiento_detraccion (NumeroConstancia, FechaDeposito, Monto, "
+            "Estado, IdDetraccion, ImportadoPor) VALUES ('CONST-C1', '2026-01-20', 7, "
+            "'CONCILIADO', :d, :u)",
+            d=_id_detraccion(db, facturas["compra"]),
+            u=id_usuario,
+        )
+    elif alterar == "no_aplica_sobre_el_minimo":
+        ejecutar("UPDATE par_parametro SET Valor = 500 WHERE Codigo = 'DETRACCION_MONTO_MINIMO'")
+    elif alterar == "api_descuenta_la_detraccion":
+        # Pagó el neto: la API descuenta la detracción y pasarla a «no aplica» subiría el saldo.
+        ejecutar(
+            "UPDATE pagosfactura SET MontoAplicado = 519.00 WHERE IdComprobante = :c",
+            c=facturas["chica"],
+        )
+    elif alterar == "tipo_de_operacion_distinto":
+        ejecutar(
+            "UPDATE comprobantespago SET TipoOperacion = '0112' WHERE IdComprobante = :c",
+            c=facturas["compra"],
+        )
+    elif alterar == "curso_con_otra_detraccion":
+        f.crear_detraccion(db, facturas["curso"], estado="NO_APLICA")
+    elif alterar == "registrada_con_otra_constancia":
+        detraccion("cliente", "NumeroConstancia = 'OTRA'")
+    elif alterar == "registrada_con_otro_depositante":
+        detraccion("cliente", "DepositadoPor = 'PROVEEDOR'")
+    elif alterar == "depositado_fuera_de_centimos":
+        reemplazar("tmp_l14_registrada", "142.00, 142.36,", "142.00, 143.36,")
+    elif alterar == "depositante_que_la_api_no_deduce":
+        reemplazar("tmp_l14_registrada", "'PROVEEDOR', NULL,", "'CLIENTE', NULL,")
+    elif alterar == "codigo_sin_tasa":
+        reemplazar("tmp_l14_registrada", "'037')", "'099')")
+    else:
+        detraccion("pendiente", "Observacion = 'OTRA'")
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "039", valores=valores)
+
+    assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
+    assert _bitacora(db, "039") == []
+    assert _eventos_039(db) == []
+    assert _detraccion_l14(db, facturas["curso"])[1:] in ((), (*_L14_VACIA, None))
+    assert _detraccion_l14(db, facturas["centimos"])[4:6] == (D("142.00"), None)
+    assert _tipo_operacion(db, facturas["compra"]) in ("1001", "0112")
