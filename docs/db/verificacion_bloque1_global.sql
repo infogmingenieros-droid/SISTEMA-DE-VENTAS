@@ -1,6 +1,6 @@
 -- =====================================================================================
 -- Verificación de SOLO LECTURA — Bloque 1: diagnóstico global para sanear el 100 % de los
--- datos (comprobantes fuera de los lotes 1–12, descripciones, condiciones de pago, NC,
+-- datos (comprobantes fuera de los lotes 1–13, descripciones, condiciones de pago, NC,
 -- detracciones, pagos y depósitos) antes del rediseño de la interfaz web.
 -- Ejecutar en el Docker local (127.0.0.1:3308, base gmingenieros) desde MySQL Workbench:
 -- cada SELECT devuelve una pestaña de resultados.
@@ -14,10 +14,11 @@
 -- servicios de la API (`saldos.cobranzas`, `detracciones.resumen/detalle`, `cxc.cartera`)
 -- en la misma base. Aquí van los datos crudos que lo explican.
 --
--- Criterio de «cubierto por los lotes 1–12» (migraciones 025–037): el comprobante está en
+-- Criterio de «cubierto por los lotes 1–13» (migraciones 025–038): el comprobante está en
 -- un proyecto normalizado por esas migraciones (nombre, ubicación o contrato en su
 -- bitácora; quitarle un cliente no cuenta, como al 53 en la 036, que la 037 sí normaliza)
--- o figura él mismo en esa bitácora.
+-- o figura él mismo en esa bitácora (en la 038, el que no tenía nada que corregir figura
+-- como REVISION: revisado contra su PDF, sin valores).
 -- =====================================================================================
 
 SET SESSION TRANSACTION READ ONLY;
@@ -31,47 +32,47 @@ SET @hoy = CURDATE();
 -- 1. UNIVERSO PENDIENTE FUERA DE LOS LOTES 1–12
 -- -------------------------------------------------------------------------------------
 
--- 1.1 Proyectos normalizados por las migraciones 025–037
+-- 1.1 Proyectos normalizados por las migraciones 025–038
 SELECT b.Migracion,
        GROUP_CONCAT(DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(b.Registro, ' ', 2), ' ', -1) AS UNSIGNED)
                     ORDER BY CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(b.Registro, ' ', 2), ' ', -1) AS UNSIGNED)) AS Proyectos
 FROM sis_correccion_historica b
-WHERE b.Migracion BETWEEN '025' AND '037' AND b.Registro LIKE 'proyecto %'
+WHERE b.Migracion BETWEEN '025' AND '038' AND b.Registro LIKE 'proyecto %'
   AND b.Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 GROUP BY b.Migracion
 ORDER BY b.Migracion;
 
--- 1.2 Comprobantes: total, cubiertos por 025–037 y pendientes, por tipo
+-- 1.2 Comprobantes: total, cubiertos por 025–038 y pendientes, por tipo
 WITH proy_lote AS (
   SELECT DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' ', 2), ' ', -1) AS UNSIGNED) AS IdProyecto
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro LIKE 'proyecto %'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro LIKE 'proyecto %'
     AND Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 ), reg_lote AS (
   SELECT DISTINCT SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' #', 1), ' cuota', 1) AS Registro
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro REGEXP '^0[17]-'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro REGEXP '^0[17]-'
 ), c AS (
   SELECT cp.IdComprobante, t.CodigoSunat,
          (cp.IdProyecto IN (SELECT IdProyecto FROM proy_lote)
           OR CONCAT(t.CodigoSunat, '-', cp.Serie, '-', cp.Correlativo) IN (SELECT Registro FROM reg_lote)) AS Cubierto
   FROM comprobantespago cp JOIN tiposcomprobante t ON t.IdTipoComprobante = cp.IdTipoComprobante
 )
-SELECT CodigoSunat, COUNT(*) AS Total, SUM(Cubierto) AS Cubiertos_025_037, SUM(NOT Cubierto) AS Pendientes
+SELECT CodigoSunat, COUNT(*) AS Total, SUM(Cubierto) AS Cubiertos_025_038, SUM(NOT Cubierto) AS Pendientes
 FROM c GROUP BY CodigoSunat WITH ROLLUP;
 
--- 1.3 Clientes con comprobantes pendientes de revisar (fuera de 025–037), por facturado neto.
+-- 1.3 Clientes con comprobantes pendientes de revisar (fuera de 025–038), por facturado neto.
 --     Neto = facturas − importe de las NC que las modifican (por moneda). «Parcial» = el
 --     cliente tiene además comprobantes ya cubiertos por algún lote.
 WITH proy_lote AS (
   SELECT DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' ', 2), ' ', -1) AS UNSIGNED) AS IdProyecto
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro LIKE 'proyecto %'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro LIKE 'proyecto %'
     AND Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 ), reg_lote AS (
   SELECT DISTINCT SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' #', 1), ' cuota', 1) AS Registro
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro REGEXP '^0[17]-'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro REGEXP '^0[17]-'
 ), c AS (
   SELECT cp.*, t.CodigoSunat,
          (cp.IdProyecto IN (SELECT IdProyecto FROM proy_lote)
@@ -109,7 +110,7 @@ ORDER BY FacturadoNeto DESC;
 WITH proy_lote AS (
   SELECT DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' ', 2), ' ', -1) AS UNSIGNED) AS IdProyecto
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro LIKE 'proyecto %'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro LIKE 'proyecto %'
     AND Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 )
 SELECT CONCAT(t.CodigoSunat, '-', cp.Serie, '-', cp.Correlativo) AS Comprobante, cp.FechaEmision,
@@ -139,7 +140,7 @@ WHERE NOT EXISTS (SELECT 1 FROM comprobanteconceptos cc WHERE cc.IdComprobante =
 WITH proy_lote AS (
   SELECT DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' ', 2), ' ', -1) AS UNSIGNED) AS IdProyecto
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro LIKE 'proyecto %'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro LIKE 'proyecto %'
     AND Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 )
 SELECT COUNT(DISTINCT cp.IdComprobante) AS Facturas,
@@ -162,7 +163,7 @@ ORDER BY Facturas DESC, Descripcion;
 WITH proy_lote AS (
   SELECT DISTINCT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(Registro, ' ', 2), ' ', -1) AS UNSIGNED) AS IdProyecto
   FROM sis_correccion_historica
-  WHERE Migracion BETWEEN '025' AND '037' AND Registro LIKE 'proyecto %'
+  WHERE Migracion BETWEEN '025' AND '038' AND Registro LIKE 'proyecto %'
     AND Tabla IN ('proyectos', 'proyecto_ubicacion', 'contratosdeproyectos')
 ), rep AS (
   SELECT cc.Descripcion FROM comprobanteconceptos cc
