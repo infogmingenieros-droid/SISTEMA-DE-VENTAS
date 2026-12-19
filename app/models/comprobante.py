@@ -1,9 +1,3 @@
-"""Comprobantes, tipos y conceptos.
-
-Mapeo parcial de tablas heredadas para consulta. Las altas de comprobantes llegan con la
-fase de facturación (servicios con transacción, numeración y auditoría).
-"""
-
 from datetime import date, datetime
 from decimal import Decimal
 

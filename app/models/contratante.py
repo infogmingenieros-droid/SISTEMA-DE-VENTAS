@@ -1,5 +1,3 @@
-"""Clientes (contratantes) y sus direcciones (migración 009)."""
-
 from sqlalchemy import CHAR, Boolean, Computed, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 

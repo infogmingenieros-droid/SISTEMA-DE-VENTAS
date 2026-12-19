@@ -1,5 +1,3 @@
-"""Notas de crédito: cabecera y facturas que modifica (`notacredito_referencia`)."""
-
 from decimal import Decimal
 
 from sqlalchemy import Boolean, ForeignKey, Numeric, String
