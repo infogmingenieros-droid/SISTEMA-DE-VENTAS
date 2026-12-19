@@ -121,6 +121,11 @@ class AplicacionSalida(BaseModel):
     banco: str
     aplicado_por: str | None
     aplicado_en: FechaHoraUTC | None
+    aviso: str | None = Field(
+        default=None,
+        description="Advertencia que no bloquea: el abono es anterior a la emisión de la "
+        "factura (un adelanto o una fecha mal registrada).",
+    )
 
 
 class DepositoSalida(BaseModel):

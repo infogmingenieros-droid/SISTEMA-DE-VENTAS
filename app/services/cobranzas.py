@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errores import Conflicto, NoEncontrado, ReglaNegocio
 from app.core.tiempo import ahora_utc, hoy_peru
-from app.dominio.cobranza import EstadoCobranza, monto_consumido
+from app.dominio.cobranza import EstadoCobranza, aviso_pago_anterior, monto_consumido
 from app.dominio.facturacion import redondear
 from app.models.cobranza import AjusteSaldoDB, DepositoBancoDB, PagoFacturaDB
 from app.models.comprobante import Comprobante
@@ -54,6 +54,11 @@ class DetalleAplicacion:
     razon_social: str
     banco: str
     aplicado_por: str | None
+
+    @property
+    def aviso(self) -> str | None:
+        """Abono anterior a la emisión de la factura: se advierte, no se rechaza."""
+        return aviso_pago_anterior(self.deposito.fecha_abono, self.factura.fecha_emision)
 
 
 @dataclass(frozen=True)

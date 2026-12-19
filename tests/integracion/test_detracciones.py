@@ -95,6 +95,22 @@ def test_pago_parcial_adelanta_el_vencimiento(db: Session, cliente_lector: TestC
     plazo = cliente_lector.get(f"{URL}/{factura}").json()["plazo"]
 
     assert (plazo["obligado"], plazo["vencimiento"]) == ("CLIENTE", "2026-01-20")
+    assert plazo["aviso"] is None
+
+
+def test_pago_anterior_a_la_emision_avisa_sin_bloquear(
+    db: Session, cliente_lector: TestClient
+) -> None:
+    _, factura = _factura_con_detraccion(db)  # emitida el 15/01/2026
+    f.registrar_pago(db, factura, monto=Decimal("500.00"), fecha=date(2026, 1, 10))
+
+    plazo = cliente_lector.get(f"{URL}/{factura}").json()["plazo"]
+
+    assert (plazo["obligado"], plazo["vencimiento"]) == ("CLIENTE", "2026-01-10")
+    assert plazo["aviso"] == (
+        "Pago anterior a la emisión: el abono del 10/01/2026 es previo a la factura del "
+        "15/01/2026. Si no es un adelanto, corrija la fecha del depósito."
+    )
 
 
 def test_pago_total_obliga_a_gm_a_autodetraer(
