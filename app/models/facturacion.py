@@ -1,5 +1,3 @@
-"""Series y correlativos de comprobantes (migración 007)."""
-
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, SmallInteger, String

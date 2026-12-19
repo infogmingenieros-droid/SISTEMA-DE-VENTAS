@@ -1,5 +1,3 @@
-"""Detracciones (SPOT) de las facturas y sus constancias de depósito (migraciones 006 y 013)."""
-
 from datetime import date, datetime
 from decimal import Decimal
 
