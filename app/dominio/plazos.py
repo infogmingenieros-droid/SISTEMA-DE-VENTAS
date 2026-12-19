@@ -12,6 +12,9 @@ Servicios sujetos al SPOT:
   recibido el total.
 
 Día hábil: de lunes a viernes, excepto los feriados y días no laborables registrados.
+
+Si el primer pago es anterior a la emisión (un adelanto o una fecha mal registrada), el plazo
+se calcula igual y lleva un aviso, sin bloquear nada.
 """
 
 from collections.abc import Iterable
@@ -19,6 +22,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
+
+from app.dominio.cobranza import aviso_pago_anterior
 
 DIAS_PLAZO = 5
 
@@ -48,6 +53,7 @@ class Vencimiento:
     obligado: Literal["CLIENTE", "PROVEEDOR"]
     fecha: date
     fundamento: str
+    aviso: str | None = None  # pago anterior a la emisión: no cambia el plazo
 
 
 def vencimiento_detraccion(
@@ -63,12 +69,14 @@ def vencimiento_detraccion(
     la detracción), si ocurrió.
     """
     inhabiles = frozenset(feriados)
+    aviso = aviso_pago_anterior(primer_pago or pago_total, fecha_emision)
     if pago_total is not None:
         return Vencimiento(
             obligado="PROVEEDOR",
             fecha=dias_habiles_despues(pago_total, DIAS_PLAZO, inhabiles),
             fundamento="El cliente pagó el íntegro: GM debe depositar (autodetracción) dentro "
             "del quinto día hábil siguiente.",
+            aviso=aviso,
         )
     limite = dia_habil_del_mes_siguiente(fecha_emision, DIAS_PLAZO, inhabiles)
     if primer_pago is not None and primer_pago < limite:
@@ -76,11 +84,13 @@ def vencimiento_detraccion(
             obligado="CLIENTE",
             fecha=primer_pago,
             fundamento="El cliente debía depositar hasta la fecha de su primer pago.",
+            aviso=aviso,
         )
     return Vencimiento(
         obligado="CLIENTE",
         fecha=limite,
         fundamento="Quinto día hábil del mes siguiente a la emisión (anotación estimada).",
+        aviso=aviso,
     )
 
 

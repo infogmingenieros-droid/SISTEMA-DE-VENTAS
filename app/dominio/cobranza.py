@@ -29,10 +29,15 @@ Los ajustes llevan el saldo hacia cero sin cambiarle el signo: FALTANTE si el sa
 positivo y EXCEDENTE si es negativo. Contabilidad los aprueba mientras la suma de los
 ajustes aprobados de la factura no supere su tolerancia (S/ 5.00 o US$ 2.00), de modo que un
 ajuste mayor no se puede fraccionar. Por encima de la tolerancia aprueba Gerencia.
+
+Un pago con fecha anterior a la emisión de su factura no se rechaza (hay adelantos reales que
+el cliente paga antes de que se emita el comprobante), pero se advierte: también puede ser
+una fecha mal registrada.
 """
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
@@ -239,3 +244,16 @@ def normalizar_operacion(numero: str | None) -> str | None:
         return None
     limpio = re.sub(r"[^0-9A-Z]", "", numero.upper()).lstrip("0")
     return limpio or None
+
+
+# ----------------------------------------------------------------------------- avisos
+
+
+def aviso_pago_anterior(fecha_pago: date | None, fecha_emision: date) -> str | None:
+    """Advertencia, que no bloquea, si el pago es anterior a la emisión de la factura."""
+    if fecha_pago is None or fecha_pago >= fecha_emision:
+        return None
+    return (
+        f"Pago anterior a la emisión: el abono del {fecha_pago:%d/%m/%Y} es previo a la factura "
+        f"del {fecha_emision:%d/%m/%Y}. Si no es un adelanto, corrija la fecha del depósito."
+    )

@@ -78,6 +78,7 @@ def _salida(datos: servicio.DetalleDetraccion) -> DetraccionSalida:
                 dias_atraso=datos.dias_atraso,
                 vencida=datos.dias_atraso > 0,
                 fundamento=datos.plazo.fundamento,
+                aviso=datos.plazo.aviso,
             )
             if datos.plazo is not None
             else None

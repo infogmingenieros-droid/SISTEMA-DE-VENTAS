@@ -54,6 +54,29 @@ def test_un_pago_previo_adelanta_el_vencimiento() -> None:
     assert (vencimiento.obligado, vencimiento.fecha) == ("CLIENTE", date(2026, 1, 20))
 
 
+def test_un_pago_anterior_a_la_emision_avisa_sin_cambiar_el_plazo() -> None:
+    adelanto = vencimiento_detraccion(
+        fecha_emision=date(2026, 1, 15), primer_pago=date(2026, 1, 10), pago_total=None, feriados=[]
+    )
+    autodetraccion = vencimiento_detraccion(
+        fecha_emision=date(2026, 1, 15),
+        primer_pago=date(2026, 1, 9),
+        pago_total=date(2026, 1, 9),
+        feriados=[],
+    )
+    normal = vencimiento_detraccion(
+        fecha_emision=date(2026, 1, 15), primer_pago=date(2026, 1, 20), pago_total=None, feriados=[]
+    )
+
+    assert (adelanto.obligado, adelanto.fecha) == ("CLIENTE", date(2026, 1, 10))
+    assert adelanto.aviso is not None
+    assert "10/01/2026 es previo a la factura del 15/01/2026" in adelanto.aviso
+    assert (autodetraccion.obligado, autodetraccion.fecha) == ("PROVEEDOR", date(2026, 1, 16))
+    assert autodetraccion.aviso is not None
+    assert "09/01/2026" in autodetraccion.aviso
+    assert normal.aviso is None
+
+
 def test_un_pago_posterior_al_limite_no_lo_cambia() -> None:
     vencimiento = vencimiento_detraccion(
         fecha_emision=date(2026, 1, 15), primer_pago=date(2026, 3, 1), pago_total=None, feriados=[]

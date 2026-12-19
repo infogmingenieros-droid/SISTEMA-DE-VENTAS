@@ -67,6 +67,7 @@ def aplicacion_salida(a: servicio.DetalleAplicacion) -> AplicacionSalida:
         banco=a.banco,
         aplicado_por=a.aplicado_por,
         aplicado_en=a.pago.aplicado_en,
+        aviso=a.aviso,
     )
 
 

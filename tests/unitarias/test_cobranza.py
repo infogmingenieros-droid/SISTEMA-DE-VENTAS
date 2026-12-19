@@ -1,5 +1,6 @@
-"""Reglas de cobranza: saldo, detracción a cargo, tope de pago, ajustes y monedas."""
+"""Reglas de cobranza: saldo, detracción a cargo, tope de pago, ajustes, monedas y avisos."""
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -14,6 +15,7 @@ from app.dominio.cobranza import (
     Naturaleza,
     NivelAprobacion,
     ajuste_para,
+    aviso_pago_anterior,
     calcular_saldo,
     monto_consumido,
     nivel_de_aprobacion,
@@ -241,3 +243,15 @@ def test_normalizar_numero_de_operacion() -> None:
     assert normalizar_operacion("op 0009") == "OP0009"
     assert normalizar_operacion("000") is None
     assert normalizar_operacion(None) is None
+
+
+def test_aviso_de_pago_anterior_a_la_emision() -> None:
+    aviso = aviso_pago_anterior(date(2026, 1, 10), date(2026, 1, 15))
+
+    assert aviso == (
+        "Pago anterior a la emisión: el abono del 10/01/2026 es previo a la factura del "
+        "15/01/2026. Si no es un adelanto, corrija la fecha del depósito."
+    )
+    assert aviso_pago_anterior(date(2026, 1, 15), date(2026, 1, 15)) is None  # el mismo día
+    assert aviso_pago_anterior(date(2026, 2, 1), date(2026, 1, 15)) is None
+    assert aviso_pago_anterior(None, date(2026, 1, 15)) is None

@@ -144,6 +144,35 @@ def test_varios_depositos_pagan_una_factura(
     assert [p["monto_aplicado"] for p in final["pagos"]] == ["500.00", "538.00"]
 
 
+def test_abono_anterior_a_la_emision_se_aplica_con_aviso(
+    db: Session, cliente_http: TestClient, contabilidad: SesionPrueba, cuenta: int
+) -> None:
+    _, factura = _factura(db)  # emitida el 15/01/2026
+
+    adelanto = _registrar(
+        cliente_http,
+        contabilidad,
+        cuenta,
+        _pago(factura, "500.00"),
+        monto="500.00",
+        fecha_abono="2026-01-10",
+    )
+    _registrar(cliente_http, contabilidad, cuenta, _pago(factura, "538.00"), monto="538.00")
+    cobranza = _cobranza(cliente_http, contabilidad, factura)
+
+    assert adelanto.status_code == 201, adelanto.text
+    aviso = (
+        "Pago anterior a la emisión: el abono del 10/01/2026 es previo a la factura del "
+        "15/01/2026. Si no es un adelanto, corrija la fecha del depósito."
+    )
+    assert [a["aviso"] for a in adelanto.json()["aplicaciones"]] == [aviso]
+    assert cobranza["estado"] == "PAGADA"
+    assert [(p["fecha_abono"], p["aviso"]) for p in cobranza["pagos"]] == [
+        ("2026-01-10", aviso),
+        ("2026-02-02", None),
+    ]
+
+
 def test_pago_en_efectivo_exige_quien_deposito(
     cliente_http: TestClient, contabilidad: SesionPrueba, cuenta: int
 ) -> None:

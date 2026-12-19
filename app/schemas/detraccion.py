@@ -30,6 +30,11 @@ class Plazo(BaseModel):
     dias_atraso: int = Field(description="0 si aún está en plazo.")
     vencida: bool
     fundamento: str
+    aviso: str | None = Field(
+        default=None,
+        description="Advertencia que no bloquea: el primer pago es anterior a la emisión "
+        "(un adelanto o una fecha mal registrada).",
+    )
 
 
 class DetraccionSalida(BaseModel):
