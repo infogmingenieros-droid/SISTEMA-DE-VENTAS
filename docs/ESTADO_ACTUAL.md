@@ -4,7 +4,7 @@ Corte: 2026-12-19 · base de desarrollo `gmingenieros` (Docker 127.0.0.1:3308) �
 Al retomar el trabajo, leer este archivo primero. El detalle de cada hallazgo está en
 `docs/migracion-historica.md` (consultar por sección, no completo).
 
-## Cerrado: lotes 1–14 (migraciones 025–039, aplicadas)
+## Cerrado: lotes 1–14 y 15A (migraciones 025–040, aplicadas)
 
 | Mig. | Lote | Mig. | Lote |
 |---|---|---|---|
@@ -14,24 +14,27 @@ Al retomar el trabajo, leer este archivo primero. El detalle de cada hallazgo es
 | 029 | 4 FCISA | 034 | 9 OHLA |
 | 030 | 5 GBO | 035 / 036 | 10 SIGT / 11 PM PERU (PR #24) |
 | 037 | 12 comprobantes 2023–2026 (8 clientes) | 038 | 13 resto de comprobantes (402/402 cubiertos) |
-| 039 | 14 detracciones (constancias SPOT) | | |
+| 039 | 14 detracciones (constancias SPOT) | 040 | 15A pagos y depósitos (EECC BCP y BBVA) |
 
-Suite: 879 pruebas, cobertura 98.40 %. Migraciones 001–039 aplicadas.
+Suite: 900 pruebas, cobertura 98.40 %. Migraciones 001–040 aplicadas.
 
 ## Cifras de control (2026-12-19, con los servicios de la API)
 
 - Comprobantes 402 (324 F + 78 NC): cubiertos por 025–038 = 402; pendientes = 0. Proyectos: 70.
-- Cartera del dashboard (corte hoy): PEN 127,523.08 (68 fact.) + USD 4,300.00 (1); a favor PEN 9,394.43 (33 sobrepagadas).
-  En tolerancia 46 fact. / S/ 23.19; deuda real 22 fact. / S/ 127,499.89 (S/ 122,669.28 al corregir el depósito 40).
-  Σ saldos sin corte = 117,598.04 (mezcla monedas y negativos: solo control de regresión).
+- Cartera del dashboard (corte hoy): PEN 77,961.08 (62 fact.) + USD 4,300.00 (1); a favor PEN 7,806.32 (29 sobrepagadas).
+  En tolerancia 43 fact. / S/ 20.80 (y 25 negativas / S/ −5.38); deuda real 19 fact. / S/ 77,940.28.
+  Σ saldos sin corte = 74,454.76 (mezcla monedas y negativos: solo control de regresión).
 - Detracciones 324 (todas las facturas tienen la suya): NO_APLICA 117 · NO_UBICADA 21 (22,999) · PENDIENTE 1
-  (E001-288, 1,274) · REGISTRADA 185 (418,797; todas con código y enlace; sin `DepositadoPor` solo E001-34, -48,
-  -77 y -299). Vencidas 22 / S/ 24,273; autodetracciones 3.
-- Depósitos 283 vigentes (S/ 3,122,403.42): 271 sin N.º de operación, 272 sin canal, 38 sin voucher.
-  `tes_cuenta_empresa`, `tes_movimiento_bancario` y `tes_movimiento_detraccion` vacías.
+  (E001-288, 1,274) · REGISTRADA 185 (418,797; todas con código y enlace; sin `DepositadoPor` solo E001-34, -48
+  y -77). Vencidas 22 / S/ 24,273; autodetracciones 2.
+- Depósitos 284 vigentes (S/ 3,170,525.06; BBVA 124, BCP 160), todos con la cuenta de su banco: 254 sin N.º de
+  operación, 273 sin canal, 34 sin voucher; sin aplicar solo #262 (S/ 0.60) y #329 (S/ 3,240.00).
+  `tes_cuenta_empresa`: 3 cuentas en soles (corrientes BBVA y BCP, detracciones BN). `tes_movimiento_bancario`
+  y `tes_movimiento_detraccion` vacías.
 - Facturas desde 2021-09-01 sin `CondicionPago`: 1 de 143 (E001-182: su PDF no tiene forma de pago).
 
-Diagnóstico reproducible (solo lectura): `docs/db/verificacion_bloque1_global.sql`.
+Diagnóstico reproducible (solo lectura): `docs/db/verificacion_bloque1_global.sql` y, para pagos y depósitos,
+`docs/db/verificacion_lote15.sql`.
 
 ## Plan aprobado: Bloque 1 (lotes 12–15), en este orden
 
@@ -49,17 +52,20 @@ Diagnóstico reproducible (solo lectura): `docs/db/verificacion_bloque1_global.s
    céntimos ECOCEL E001-39…42 (único cambio de saldo: S/ −1.56). Errores de cuenta BN y código 027 solo anotados.
    Las 22 por depositar (21 NO_UBICADA con E001-83, y E001-288) esperan el extracto histórico del BN: en Drive,
    BANCO NACION solo tiene enero de 2026 (`26.01.31.EECC BN ENE.pdf`; su abono de CVLL E001-304 ya está registrado).
-4. **Lote 15 — pagos y depósitos (último)**: fechas de los depósitos 40 (2028→2018-11-15), 182, 183 y demás
-   anteriores a la emisión (183 comparte voucher con ZANELLI 157/158/160); E001-320 (15,000.01 vs PDF 15,000.00)
-   y NC E001-67 (485.99 vs PDF 486.00); E001-305 (redondeo H-27 de SUNAT); reasignaciones (ISE 652, ECOCEL 77,
-   CARE 5,899, GEOCONSULT 901.95, SIGT, PM PERU E001-141/E001-12, CROVISA E001-80/81, ECOCEL E001-29); al final,
-   ajustes de tolerancia y lista de deuda real. Pendientes del lote 14: E001-83 con E001-76 y la NC E001-14;
-   depositante de E001-299 (constancia 290448958 de S/ 5,021 pagada por GM con GALENEWA: ver el estado de cuenta
-   de noviembre de 2025; marcar GM sube su saldo a S/ 5,021), de SIGT E001-34/48 y de CARE E001-77 (voucher BN
-   del cliente, S/ 3,600, código 022); céntimos de SIGT E001-35; GBO E001-187 (lo decide Contabilidad).
+4. ✅ **Lote 15A — pagos y depósitos** (040), con los EECC del BCP y del BBVA: 3 cuentas en soles de GM y la de
+   su banco en los 284 depósitos; fechas del 40 (2028→2018-11-15) y del 160; operación de 16 depósitos; céntimos
+   de CVSSM y HARIUS; abono único EPCM-GEOCONSULT (S/ 3,811.95; el duplicado 296 se elimina); reasignaciones ISE
+   652 y ECOCEL 77; reparto ECOCEL E001-39…42; abonos que faltaban de ISE E001-324 (44,000) y ZANELLI E001-299
+   (5,021, autodetracción); E001-12 con su constancia. 16 saldos cambian: Σ 117,598.04 → 74,454.76.
+5. **Lote 15B — pagos y depósitos (último)**: PUENTES PIURA E001-116 (abono de S/ 10,000 sin ubicar); CESEL #262
+   (S/ 0.60, céntimos de la detracción de E001-280/281); detracción de E001-76 y E001-83 con la NC E001-14; SIGT
+   (#329 S/ 3,240 sin aplicar; E001-34/35/47/48; depositante de E001-34/48); CARE 5,899 (E001-58/67/77; voucher
+   BN del cliente de E001-77, S/ 3,600); ECOCEL E001-264/269/29; CROVISA E001-80/81; PM PERU E001-141; E001-320
+   (15,000.01 vs PDF 15,000.00) y NC E001-67 (485.99 vs PDF 486.00); E001-305 (H-27); GBO E001-187 (lo decide
+   Contabilidad). Al final, cierre de tolerancias (43 + 25 facturas) y lista de deuda real.
 
-Cambios de código aprobados (PR propio, sin migración): aviso «pago anterior a la emisión» en el plazo de
-detracción (`app/dominio/plazos.py`, `app/services/detracciones.py`) y rechazo de depósitos con fecha futura en la API.
+Cambio de código del lote 15 (PR #30, sin migración): aviso «pago anterior a la emisión», sin bloquear, en el plazo
+de detracción y al aplicar un depósito. La API ya rechaza depósitos con fecha futura (`FECHA_FUTURA`).
 
 ## Reglas vigentes
 
