@@ -9810,3 +9810,392 @@ def test_lote15b_se_detiene_si_los_datos_no_coinciden(
     assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
     assert _bitacora(db, "041") == []
     assert _eventos_041(db) == []
+
+
+# ----------------------------------------------------------------------------- 042
+
+_L15C_OBS_ANTES = "Glosa del EECC (prueba 15C). Sin voucher (prueba)."
+_L15C_OBS_NUEVA = "Glosa del EECC (prueba 15C)."
+_L15C_OBS_VENTANILLA = "Glosa del EECC: ENTR.EFEC. (prueba 15C)."
+_L15C_ARCHIVOS = {
+    "truncado": "archivo-truncado-prueba-15c",
+    "metadatos": "archivo-metadatos-prueba-15c",
+    "ventanilla": "archivo-ventanilla-prueba-15c",
+    "compartido": "archivo-compartido-prueba-15c",
+}
+
+
+def _voucher_l15c(clave: str) -> str:
+    return f"https://drive.google.com/file/d/{_L15C_ARCHIVOS[clave]}/view?usp=drive_link"
+
+
+def _eventos_042(db: Session) -> list[tuple[str, str, str]]:
+    filas = db.execute(
+        text(
+            "SELECT Accion, Entidad, IdEntidad FROM aud_evento "
+            "WHERE Usuario = 'sistema:migracion_042' ORDER BY IdEvento"
+        )
+    ).tuples()
+    return list(filas.all())
+
+
+def _evento_042(db: Session, entidad: str, id_entidad: int) -> tuple[Any, Any]:
+    antes, despues = db.execute(
+        text(
+            "SELECT Antes, Despues FROM aud_evento WHERE Usuario = 'sistema:migracion_042' "
+            "AND Entidad = :e AND IdEntidad = :i"
+        ),
+        {"e": entidad, "i": str(id_entidad)},
+    ).one()
+    return json.loads(antes), json.loads(despues)
+
+
+def _lote15c_de_prueba(db: Session) -> dict[str, Any]:
+    """Dos clientes con la forma del lote 15C (facturas de S/ 1,180.00 con detracción de
+    S/ 142.00 depositada por el cliente), con las cuentas de cobro de GM.
+    A: un depósito con los céntimos truncados (S/ 1,037.00 es S/ 1,037.55) y uno que recibe su
+    operación, canal y voucher y cambia su observación.
+    B: un depósito en ventanilla sin operación legible, y uno que paga dos facturas y ya tiene
+    operación y canal (solo recibe el voucher).
+    Y un depósito de otro cliente."""
+    clientes = {clave: f.crear_cliente(db) for clave in ("a", "b")}
+
+    def factura(cliente: str) -> int:
+        id_factura = f.crear_comprobante(db, id_cliente=clientes[cliente])
+        f.crear_detraccion(db, id_factura)
+        return id_factura
+
+    facturas = {
+        "truncado": factura("a"),
+        "metadatos": factura("a"),
+        "ventanilla": factura("b"),
+        "compartida_1": factura("b"),
+        "compartida_2": factura("b"),
+    }
+    ajena = f.crear_comprobante(db, id_cliente=f.crear_cliente(db))
+    f.crear_detraccion(db, ajena)
+    cuentas = {
+        banco: f.crear_cuenta_empresa(db, banco=id_banco, numero=_L15_CUENTAS[banco][0])
+        for banco, id_banco in (("BCP", _L15_BCP), ("BBVA", _L15_BBVA))
+    }
+
+    bcp, bbva, fa = _L15_BCP, _L15_BBVA, facturas
+    depositos = {
+        "truncado": _deposito_l15(db, bcp, "2026-03-02", "1037.00", (fa["truncado"], "1037.00")),
+        "metadatos": _deposito_l15(db, bbva, "2026-03-03", "1038.00", (fa["metadatos"], "1038.00")),
+        "ventanilla": _deposito_l15(
+            db, bcp, "2026-03-04", "1038.00", (fa["ventanilla"], "1038.00")
+        ),
+        "compartido": _deposito_l15(
+            db,
+            bbva,
+            "2026-03-05",
+            "2076.00",
+            (fa["compartida_1"], "1038.00"),
+            (fa["compartida_2"], "1038.00"),
+        ),
+        "ajeno": _deposito_l15(db, bcp, "2026-03-06", "1038.00", (ajena, "1038.00")),
+    }
+    for clave, banco in (
+        ("truncado", "BCP"),
+        ("metadatos", "BBVA"),
+        ("ventanilla", "BCP"),
+        ("compartido", "BBVA"),
+        ("ajeno", "BCP"),
+    ):
+        db.execute(
+            text("UPDATE depositosbanco SET IdCuentaEmpresa = :c WHERE IdDepositoBancario = :d"),
+            {"c": cuentas[banco], "d": depositos[clave]},
+        )
+    db.execute(
+        text("UPDATE depositosbanco SET Observacion = :o WHERE IdDepositoBancario = :d"),
+        {"o": _L15C_OBS_ANTES, "d": depositos["metadatos"]},
+    )
+    db.execute(
+        text(
+            "UPDATE depositosbanco SET NumeroOperacion = 'C-1', Canal = 'TRANSFERENCIA' "
+            "WHERE IdDepositoBancario = :d"
+        ),
+        {"d": depositos["compartido"]},
+    )
+
+    n = {clave: _numero(db, id_factura) for clave, id_factura in facturas.items()}
+    ruc = {clave: _ruc(db, id_cliente) for clave, id_cliente in clientes.items()}
+    a, b, arch = ruc["a"], ruc["b"], _L15C_ARCHIVOS
+    valores = {
+        "tmp_l15c_cliente": f"  ('{a}', 'A'),\n  ('{b}', 'B')",
+        "tmp_l15c_deposito": ",\n".join(
+            [
+                f"  ('D1', '{a}', {n['truncado']}, 'BCP', '2026-03-02', 1037.00, 1037.55, 'T-1', "
+                f"'TRANSFERENCIA', 'eecc.pdf', '{arch['truncado']}', NULL, NULL)",
+                f"  ('D2', '{a}', {n['metadatos']}, 'BBVA', '2026-03-03', 1038.00, 1038.00, "
+                f"'M-1', 'TRANSFERENCIA', 'eecc.pdf', '{arch['metadatos']}', '{_L15C_OBS_ANTES}', "
+                f"'{_L15C_OBS_NUEVA}')",
+                f"  ('D3', '{b}', {n['ventanilla']}, 'BCP', '2026-03-04', 1038.00, 1038.00, NULL, "
+                f"'DEPOSITO_VENTANILLA', 'eecc.pdf', '{arch['ventanilla']}', NULL, "
+                f"'{_L15C_OBS_VENTANILLA}')",
+                f"  ('D4', '{b}', {n['compartida_1']}, 'BBVA', '2026-03-05', 2076.00, 2076.00, "
+                f"'C-1', 'TRANSFERENCIA', 'eecc.pdf', '{arch['compartido']}', NULL, NULL)",
+            ]
+        ),
+        "tmp_l15c_saldo": ",\n".join(
+            [
+                f"  ('{a}', {n['truncado']}, 1.00, 0.45)",
+                f"  ('{a}', {n['metadatos']}, 0.00, 0.00)",
+                f"  ('{b}', {n['ventanilla']}, 0.00, 0.00)",
+                f"  ('{b}', {n['compartida_1']}, 0.00, 0.00)",
+                f"  ('{b}', {n['compartida_2']}, 0.00, 0.00)",
+            ]
+        ),
+    }
+    return {
+        "valores": valores,
+        "clientes": clientes,
+        "facturas": facturas,
+        "depositos": depositos,
+        "cuentas": cuentas,
+        "ajena": ajena,
+        "numeros": n,
+        "rucs": ruc,
+    }
+
+
+def test_lote15c_completa_depositos_y_centimos_y_solo_mueve_los_saldos_del_lote(
+    db: Session,
+) -> None:
+    lote = _lote15c_de_prueba(db)
+    fa, de, n, cuentas = lote["facturas"], lote["depositos"], lote["numeros"], lote["cuentas"]
+    saldo_ajena = saldos.cobranzas(db, ids=[lote["ajena"]])[0].saldo.saldo
+    cero = D("0.00")
+    saldos_antes = {clave: cero for clave in fa} | {"truncado": D("1.00")}
+    assert _saldos_l15(db, fa) == saldos_antes
+    pago = _id_pago(db, de["truncado"], fa["truncado"])
+    ajeno = _deposito_l15b_datos(db, de["ajeno"])
+
+    _reaplicar(db, "042", valores=lote["valores"])
+
+    # Saldos: solo cambia el del depósito con los céntimos truncados; la ajena no.
+    saldos_nuevos = saldos_antes | {"truncado": D("0.45")}
+    assert _saldos_l15(db, fa) == saldos_nuevos
+    assert saldos.cobranzas(db, ids=[lote["ajena"]])[0].saldo.saldo == saldo_ajena
+
+    bcp, bbva, dia = cuentas["BCP"], cuentas["BBVA"], date.fromisoformat
+    datos = {clave: _deposito_l15b_datos(db, id_deposito) for clave, id_deposito in de.items()}
+    assert datos == {
+        "truncado": (
+            _L15_BCP,
+            bcp,
+            dia("2026-03-02"),
+            D("1037.55"),
+            "T-1",
+            "TRANSFERENCIA",
+            _voucher_l15c("truncado"),
+            None,
+        ),
+        "metadatos": (
+            _L15_BBVA,
+            bbva,
+            dia("2026-03-03"),
+            D("1038.00"),
+            "M-1",
+            "TRANSFERENCIA",
+            _voucher_l15c("metadatos"),
+            _L15C_OBS_NUEVA,
+        ),
+        "ventanilla": (
+            _L15_BCP,
+            bcp,
+            dia("2026-03-04"),
+            D("1038.00"),
+            None,
+            "DEPOSITO_VENTANILLA",
+            _voucher_l15c("ventanilla"),
+            _L15C_OBS_VENTANILLA,
+        ),
+        "compartido": (
+            _L15_BBVA,
+            bbva,
+            dia("2026-03-05"),
+            D("2076.00"),
+            "C-1",
+            "TRANSFERENCIA",
+            _voucher_l15c("compartido"),
+            None,
+        ),
+        "ajeno": ajeno,
+    }
+    assert _pagos_l15(db, fa["truncado"]) == [(de["truncado"], D("1037.55"))]
+    consumido = "SELECT MontoConsumidoDeposito FROM pagosfactura WHERE IdPagoFactura = :p"
+    assert _valor(db, consumido, p=pago) == D("1037.55")
+
+    def reg(clave: str, *facturas: str) -> str:
+        numeros = ", ".join(f"01-E001-{n[factura]}" for factura in facturas or (clave,))
+        return f"deposito {de[clave]} ({numeros})"
+
+    truncado, metadatos = reg("truncado"), reg("metadatos")
+    ventanilla, compartido = reg("ventanilla"), reg("compartido", "compartida_1", "compartida_2")
+    aplicacion = f"aplicacion {pago} (01-E001-{n['truncado']})"
+    bitacora = [
+        ("H-10", truncado, "MontoTotalDepositado", "1037.00", "1037.55"),
+        ("H-09", truncado, "NumeroOperacion", None, "T-1"),
+        ("H-09", truncado, "Canal", None, "TRANSFERENCIA"),
+        ("H-09", truncado, "HipervinculoVoucher", None, _voucher_l15c("truncado")),
+        ("H-09", metadatos, "NumeroOperacion", None, "M-1"),
+        ("H-09", metadatos, "Canal", None, "TRANSFERENCIA"),
+        ("H-09", metadatos, "HipervinculoVoucher", None, _voucher_l15c("metadatos")),
+        ("H-09", metadatos, "Observacion", _L15C_OBS_ANTES, _L15C_OBS_NUEVA),
+        ("H-09", ventanilla, "Canal", None, "DEPOSITO_VENTANILLA"),
+        ("H-09", ventanilla, "HipervinculoVoucher", None, _voucher_l15c("ventanilla")),
+        ("H-09", ventanilla, "Observacion", None, _L15C_OBS_VENTANILLA),
+        ("H-09", compartido, "HipervinculoVoucher", None, _voucher_l15c("compartido")),
+        ("H-10", aplicacion, "MontoAplicado", "1037.00", "1037.55"),
+        ("H-10", aplicacion, "MontoConsumidoDeposito", "1037.00", "1037.55"),
+    ]
+    assert _bitacora(db, "042") == bitacora
+
+    # Auditoría con el formato de la API: un evento por registro, solo con lo que cambia.
+    eventos = [
+        *(
+            ("ACTUALIZAR", "deposito", str(de[clave]))
+            for clave in ("truncado", "metadatos", "ventanilla", "compartido")
+        ),
+        ("ACTUALIZAR", "aplicacion_pago", str(pago)),
+    ]
+    assert _eventos_042(db) == eventos
+    assert _evento_042(db, "deposito", de["truncado"]) == (
+        {
+            "monto_total": "1037.00",
+            "numero_operacion": None,
+            "canal": None,
+            "hipervinculo_voucher": None,
+        },
+        {
+            "monto_total": "1037.55",
+            "numero_operacion": "T-1",
+            "canal": "TRANSFERENCIA",
+            "hipervinculo_voucher": _voucher_l15c("truncado"),
+        },
+    )
+    assert _evento_042(db, "aplicacion_pago", pago) == (
+        {"monto_aplicado": "1037.00", "monto_consumido": "1037.00"},
+        {"monto_aplicado": "1037.55", "monto_consumido": "1037.55"},
+    )
+
+    # Una segunda ejecución lo encuentra todo con los valores nuevos y no cambia nada.
+    _reaplicar(db, "042", valores=lote["valores"])
+    assert _bitacora(db, "042") == bitacora
+    assert _eventos_042(db) == eventos
+    assert {clave: _deposito_l15b_datos(db, id_) for clave, id_ in de.items()} == datos
+    assert _saldos_l15(db, fa) == saldos_nuevos
+
+
+def test_lote15c_sin_sus_clientes_no_hace_nada(db: Session) -> None:
+    # Un depósito del BCP de otro cliente: con los RUC reales del lote (que no existen en la base
+    # de pruebas) no cambia nada, aunque falten las cuentas de GM.
+    factura = f.crear_comprobante(db, id_cliente=f.crear_cliente(db))
+    deposito = _deposito_l15(db, _L15_BCP, "2026-03-02", "1180.00", (factura, "1180.00"))
+    antes = _deposito_l15b_datos(db, deposito)
+
+    _reaplicar(db, "042")
+
+    assert _bitacora(db, "042") == []
+    assert _eventos_042(db) == []
+    assert _deposito_l15b_datos(db, deposito) == antes
+
+
+@pytest.mark.parametrize(
+    ("alterar", "mensaje"),
+    [
+        ("sube_mas_que_centimos", "baja, sube más que céntimos"),
+        ("canal_fuera_del_catalogo", "su canal o voucher no son válidos"),
+        ("deposito_sin_factura_del_lote", "un depósito del archivo no paga una factura del lote"),
+        ("falta_un_cliente", "falta alguno de los clientes del lote"),
+        ("factura_inexistente", "no está registrada con su cliente"),
+        ("saldo_distinto", "no es el del diagnóstico"),
+        ("deposito_con_otra_fecha", "un depósito no se encontró (o hay más de uno)"),
+        ("sin_cuenta", "no tiene la cuenta de cobro de su banco"),
+        ("operacion_distinta", "otro número de operación, otro canal u otro voucher"),
+        ("voucher_distinto", "otro número de operación, otro canal u otro voucher"),
+        ("observacion_distinta", "no tiene su observación anterior"),
+        ("operacion_de_otro_deposito", "ya tiene el número de operación"),
+        ("dos_aplicaciones", "no tiene una sola aplicación"),
+        ("saldo_nuevo_distinto", "no quedó con su saldo nuevo"),
+    ],
+)
+def test_lote15c_se_detiene_si_los_datos_no_coinciden(
+    db: Session, alterar: str, mensaje: str
+) -> None:
+    lote = _lote15c_de_prueba(db)
+    valores = dict(lote["valores"])
+    fa, de, n, ruc = lote["facturas"], lote["depositos"], lote["numeros"], lote["rucs"]
+
+    def ejecutar(sql: str, **parametros: Any) -> None:
+        db.execute(text(sql), parametros)
+
+    def reemplazar(tabla: str, antes: str, despues: str) -> None:
+        assert valores[tabla].count(antes) == 1
+        valores[tabla] = valores[tabla].replace(antes, despues)
+
+    def deposito(asignacion: str, clave: str) -> None:
+        sql = "UPDATE depositosbanco SET {} WHERE IdDepositoBancario = :d"
+        ejecutar(sql.format(asignacion), d=de[clave])
+
+    if alterar == "sube_mas_que_centimos":
+        reemplazar("tmp_l15c_deposito", "1037.00, 1037.55", "1037.00, 1038.00")
+    elif alterar == "canal_fuera_del_catalogo":
+        reemplazar("tmp_l15c_deposito", "'T-1', 'TRANSFERENCIA'", "'T-1', 'TELECREDITO'")
+    elif alterar == "deposito_sin_factura_del_lote":
+        reemplazar("tmp_l15c_saldo", f"  ('{ruc['a']}', {n['metadatos']}, 0.00, 0.00),\n", "")
+    elif alterar == "falta_un_cliente":
+        ejecutar(
+            "UPDATE contratantes SET NroDocumento = :r WHERE IdContratante = :c",
+            r=f.ruc_valido(),
+            c=lote["clientes"]["b"],
+        )
+    elif alterar == "factura_inexistente":
+        valores["tmp_l15c_saldo"] += f",\n  ('{ruc['a']}', 9999, 0.00, 0.00)"
+    elif alterar == "saldo_distinto":
+        f.crear_ajuste(db, fa["metadatos"], monto=D("1.00"))
+    elif alterar == "deposito_con_otra_fecha":
+        deposito("FechaAbono = '2026-03-09'", "ventanilla")
+    elif alterar == "sin_cuenta":
+        deposito("IdCuentaEmpresa = NULL", "metadatos")
+    elif alterar == "operacion_distinta":
+        deposito("NumeroOperacion = 'OTRA'", "truncado")
+    elif alterar == "voucher_distinto":
+        deposito("HipervinculoVoucher = 'https://drive.google.com/file/d/otro/view'", "ventanilla")
+    elif alterar == "observacion_distinta":
+        deposito("Observacion = 'Otra.'", "metadatos")
+    elif alterar == "operacion_de_otro_deposito":
+        otro = _deposito_l15(db, _L15_BBVA, "2026-03-03", "10.00")
+        ejecutar(
+            "UPDATE depositosbanco SET NumeroOperacion = 'M-1' WHERE IdDepositoBancario = :d",
+            d=otro,
+        )
+    elif alterar == "dos_aplicaciones":
+        # El depósito truncado paga S/ 1,000.00 a su factura y S/ 37.00 a otra del lote.
+        ejecutar(
+            "UPDATE pagosfactura SET MontoAplicado = 1000.00 WHERE IdPagoFactura = :p",
+            p=_id_pago(db, de["truncado"], fa["truncado"]),
+        )
+        ejecutar(
+            "INSERT INTO pagosfactura (IdDepositoBancario, IdComprobante, MontoAplicado) "
+            "VALUES (:d, :c, 37.00)",
+            d=de["truncado"],
+            c=fa["metadatos"],
+        )
+        reemplazar("tmp_l15c_saldo", "1.00, 0.45", "38.00, 37.45")
+        reemplazar(
+            "tmp_l15c_saldo",
+            f"{n['metadatos']}, 0.00, 0.00",
+            f"{n['metadatos']}, -37.00, -37.00",
+        )
+    else:
+        reemplazar("tmp_l15c_saldo", "1.00, 0.45", "1.00, 0.46")
+
+    with pytest.raises(OperationalError) as error:
+        _reaplicar(db, "042", valores=valores)
+
+    assert mensaje in str(error.value.orig.args[1])  # type: ignore[union-attr]
+    assert _bitacora(db, "042") == []
+    assert _eventos_042(db) == []

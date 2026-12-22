@@ -1,25 +1,25 @@
 # Pendientes para Gerencia y Contabilidad (lista de cierre)
 
-Corte: 2026-12-22, con las migraciones 001–041 aplicadas (lote 15B cerrado). Saldos calculados con los
+Corte: 2026-12-22, con las migraciones 001–042 aplicadas (lote 15C cerrado). Saldos calculados con los
 servicios de la API (`saldos.cobranzas`, sin fecha de corte), en soles salvo que se indique.
 
 Este documento reúne lo que la migración histórica **no corrige por sí misma**: casos que requieren una
 decisión de Gerencia o de Contabilidad, o un documento que no está en Drive. Cada caso se revisa uno por uno;
 una vez decidido, se aplica con una migración numerada (con bitácora y auditoría), como los lotes anteriores.
 
-Control: 324 facturas; Σ saldos = **62,866.95** (control de regresión: mezcla monedas y saldos negativos).
+Control: 324 facturas; Σ saldos = **62,861.87** (control de regresión: mezcla monedas y saldos negativos).
 
 | Grupo | Facturas | Saldo |
 |---|---:|---:|
 | Deuda mayor que la tolerancia (PEN) | 18 | 69,362.47 |
 | Deuda en dólares (E001-89) | 1 | US$ 4,300.00 |
-| Faltantes dentro de la tolerancia (≤ S/ 5.00) | 43 | 20.80 |
-| Excedentes dentro de la tolerancia | 25 | −5.38 |
+| Faltantes dentro de la tolerancia (≤ S/ 5.00) | 37 | 15.90 |
+| Excedentes dentro de la tolerancia | 25 | −5.56 |
 | Saldos a favor del cliente (sobrepagos) | 3 | −10,810.94 |
-| Pagadas (saldo 0.00) | 234 | 0.00 |
+| Pagadas (saldo 0.00) | 240 | 0.00 |
 
-Depósitos: 286 vigentes (S/ 3,179,102.87; BBVA 128, BCP 158). Sin aplicar: #262 (S/ 0.60) y #329
-(S/ 3,240.00). Detracciones registradas sin depositante: E001-34 y E001-48 (SIGT).
+Depósitos: 286 vigentes (S/ 3,179,107.95; BBVA 128, BCP 158). Sin aplicar: #262 (S/ 0.60) y #329
+(S/ 3,240.00). Sin voucher: 3 (sección 6). Detracciones registradas sin depositante: E001-34 y E001-48 (SIGT).
 
 ---
 
@@ -52,18 +52,20 @@ cliente: S/ 8,699.00.**
 | 2.4 | **E001-67** (saldo 800.00; detracción S/ 2,400.00 del cliente) | Pagos por S/ 16,800.00 frente a un neto de S/ 17,600.00 | Definir si los S/ 800.00 se cobran, se compensan con el saldo a favor de E001-77 o se cubren con 2.1. |
 | 2.5 | **Sobrepago de S/ 8,699.00** (E001-77: pagos S/ 35,899.00 frente a un neto de S/ 26,400.00) | Saldo a favor | Destino: devolución, compensación con otra factura o anticipo; registrar el documento de sustento. |
 
-No se tocaron los depósitos #287, #311 y #312 ni la operación 313.
+No se tocaron los depósitos #287, #311 y #312 ni la operación 313. La migración 042 solo completó el canal y
+el voucher de #316 y #318 (`ENVIO_ROSSMARY_VOUCHERS_05.08.19.pdf`).
 
 ## 3. Documentos y estados de cuenta que faltan en Drive
 
 | # | Documento | Afecta | Uso |
 |---|---|---|---|
 | 3.1 | EECC del BBVA de marzo y abril de 2020 | PUENTES PIURA E001-116 (saldo **10,000.00**) | El correo `CORREO_deposito_jlopez.pdf` anuncia un abono de S/ 10,000.00 (el Excel original lo fecha el 20/03/2020, antes de la emisión de E001-116), pero no figura en ningún EECC disponible. No se registró. |
-| 3.2 | `07.EECC_BCP_JUL.pdf` (2019) y `04.BBVA_ABR-19.pdf` | CARE y abonos de abril y julio de 2019 | Están escaneados sin texto (sin OCR): no se pueden verificar operaciones ni glosas. |
+| 3.2 | `07.EECC_BCP_JUL.pdf` (2019) y `04.BBVA_ABR-19.pdf` | CARE y abonos de abril y julio de 2019; depósito **#311** (CARE, BBVA, 17/04/2019, S/ 2,000.00, E001-67, sin voucher) | Están escaneados sin texto (sin OCR): no se pueden verificar operaciones ni glosas. El #311 se enlaza cuando se verifique a la vista en `04.BBVA_ABR-19.pdf`. |
 | 3.3 | EECC del BBVA de noviembre de 2019 completo | Abonos de noviembre de 2019 | Falta parte del mes. |
 | 3.4 | EECC del BCP de julio y octubre de 2021 y del BBVA de octubre de 2021 | Facturas de 2021 sin abono ubicado (sección 4.3) | Rastrear pagos. |
 | 3.5 | EECC de marzo a mayo de 2025 | LIZANA E001-252, -253 y -267 (S/ 7,253.01) | El Excel anota S/ 4,050 / 2,700 / 1,700 sin fecha ni banco. |
 | 3.6 | Extracto histórico de la cuenta de detracciones del BN (00-012-026633) | 22 detracciones por depositar: 21 no ubicadas (S/ 22,409.00, entre ellas E001-76 con S/ 3,000.00 y E001-83) y E001-288 (pendiente, S/ 1,274.00) | Importarlo en `tes_movimiento_detraccion`: concilia las constancias por número. Drive solo tiene enero de 2026. |
+| 3.7 | EECC del BCP de noviembre de 2021 completo | Depósito **#88** (BCP, 06/11/2021, S/ 50.00, E001-146, RUC 20605469231, sin voucher) | El Excel de Drive solo cubre del 19 al 30/11/2021: falta el abono del 06/11. |
 
 ## 4. Abonos «YCA» y decisiones contables
 
@@ -113,7 +115,9 @@ ubicar en otro documento.
 ## 5. Tolerancias residuales (|saldo| ≤ S/ 5.00)
 
 Se cierran con ajustes de saldo `REDONDEO` o `COMISION_BANCARIA` aprobados por Contabilidad (tolerancia
-acumulada por factura). Total: **68 facturas**, 43 faltantes (S/ 20.80) y 25 excedentes (S/ −5.38).
+acumulada por factura). Total: **62 facturas**, 37 faltantes (S/ 15.90) y 25 excedentes (S/ −5.56). La
+migración 042 corrigió los céntimos truncados de 11 depósitos (S/ −5.08): E001-14, -20, -70, -255, -256 y -303
+quedaron pagadas, y E001-60, -65, -84, -86 y -216 cambiaron de saldo.
 
 Casos con origen identificado:
 - **E001-320** (ISE, 0.01): la base tiene S/ 15,000.01 y el PDF S/ 15,000.00 (H-27). No se alteran el valor
@@ -124,33 +128,34 @@ Casos con origen identificado:
 - **E001-83** (EPCM-GEOCONSULT, −0.47): queda igual tras la 041.
 - **CESEL**: el cliente paga el neto con la detracción exacta (12 % con céntimos) y la constancia se deposita
   redondeada. Depósito #262 con S/ 0.60 libres (céntimos de la detracción de E001-280 y E001-281), E001-279
-  0.12 y E001-283 0.33.
+  0.12, E001-283 0.33 y E001-86 −0.20 (tras completar los céntimos del #321).
+- **E001-239** (OVENTENI, 0.44): su único depósito (#134, BBVA, 06/04/2024) es de S/ 15,843.00 exactos. Puede
+  ser otro abono con los céntimos truncados: verificarlo en el EECC del BBVA de abril de 2024 antes de cerrarlo
+  con un ajuste.
 
-Faltantes (43; S/ 20.80):
-
-| Factura | Saldo | Factura | Saldo | Factura | Saldo |
-|---|---:|---|---:|---|---:|
-| E001-12 | 0.01 | E001-84 | 0.52 | E001-206 | 0.01 |
-| E001-14 | 0.81 | E001-85 | 0.28 | E001-216 | 1.35 |
-| E001-20 | 0.94 | E001-88 | 0.28 | E001-218 | 0.30 |
-| E001-23 | 0.30 | E001-98 | 1.60 | E001-219 | 0.30 |
-| E001-25 | 1.00 | E001-112 | 0.01 | E001-230 | 0.39 |
-| E001-26 | 1.00 | E001-115 | 0.01 | E001-239 | 0.44 |
-| E001-27 | 1.00 | E001-128 | 0.29 | E001-255 | 0.37 |
-| E001-28 | 0.36 | E001-129 | 0.01 | E001-256 | 0.40 |
-| E001-38 | 0.43 | E001-147 | 0.18 | E001-268 | 0.01 |
-| E001-60 | 0.63 | E001-149 | 0.31 | E001-279 | 0.12 |
-| E001-65 | 1.40 | E001-150 | 0.18 | E001-283 | 0.33 |
-| E001-68 | 4.62 | E001-174 | 0.06 | E001-303 | 0.01 |
-| E001-70 | 0.10 | E001-186 | 0.04 | E001-316 | 0.01 |
-| E001-75 | 0.28 | E001-201 | 0.09 | E001-320 | 0.01 |
-| | | | | E001-321 | 0.01 |
-
-Excedentes (25; S/ −5.38):
+Faltantes (37; S/ 15.90):
 
 | Factura | Saldo | Factura | Saldo | Factura | Saldo |
 |---|---:|---|---:|---|---:|
-| E001-2 | −1.00 | E001-86 | −0.02 | E001-148 | −0.29 |
+| E001-12 | 0.01 | E001-88 | 0.28 | E001-216 | 1.00 |
+| E001-23 | 0.30 | E001-98 | 1.60 | E001-218 | 0.30 |
+| E001-25 | 1.00 | E001-112 | 0.01 | E001-219 | 0.30 |
+| E001-26 | 1.00 | E001-115 | 0.01 | E001-230 | 0.39 |
+| E001-27 | 1.00 | E001-128 | 0.29 | E001-239 | 0.44 |
+| E001-28 | 0.36 | E001-129 | 0.01 | E001-268 | 0.01 |
+| E001-38 | 0.43 | E001-147 | 0.18 | E001-279 | 0.12 |
+| E001-60 | 0.04 | E001-149 | 0.31 | E001-283 | 0.33 |
+| E001-65 | 0.49 | E001-150 | 0.18 | E001-316 | 0.01 |
+| E001-68 | 4.62 | E001-174 | 0.06 | E001-320 | 0.01 |
+| E001-75 | 0.28 | E001-186 | 0.04 | E001-321 | 0.01 |
+| E001-84 | 0.10 | E001-201 | 0.09 | | |
+| E001-85 | 0.28 | E001-206 | 0.01 | | |
+
+Excedentes (25; S/ −5.56):
+
+| Factura | Saldo | Factura | Saldo | Factura | Saldo |
+|---|---:|---|---:|---|---:|
+| E001-2 | −1.00 | E001-86 | −0.20 | E001-148 | −0.29 |
 | E001-13 | −0.23 | E001-92 | −0.20 | E001-228 | −0.20 |
 | E001-37 | −0.17 | E001-101 | −0.20 | E001-231 | −0.20 |
 | E001-39 | −0.02 | E001-124 | −0.01 | E001-236 | −0.09 |
@@ -160,58 +165,27 @@ Excedentes (25; S/ −5.38):
 | E001-83 | −0.47 | E001-136 | −0.01 | E001-291 | −0.08 |
 | | | | | E001-292 | −0.35 |
 
-## 6. Enlaces de Drive y depósitos sin voucher
+## 6. Enlaces de Drive, vouchers y datos de los depósitos
 
-Enlaces que no están registrados en la base (no se inventan; se completan cuando se suban a Drive):
+La migración 042 completó el voucher, el número de operación y el canal de 33 de los 36 depósitos que no tenían
+voucher (11 de ellos con sus céntimos truncados). Quedan **3 sin voucher**:
 
-| Documento | Depósito | Nota |
-|---|---|---|
-| `07. BBVA JUL19.pdf` (EECC BBVA julio de 2019) | #364, CROVISA E001-81, operación 399 | Depósito creado por la 041 sin enlace. |
-| `03.EECC_BCP_MARZO.pdf` (EECC BCP marzo de 2021) | #365, CESEL E001-144, operación 070010 | Depósito creado por la 041 sin enlace. |
-| `9.BBVA EECC SET.pdf` (EECC BBVA setiembre de 2020) | #196, PUENTES PIURA E001-116, operación 815 | Sin enlace. |
-| `ENVIO_ROSSMARY_VOUCHERS_05.08.19.pdf` (vouchers de CARE) | #316 (operación 413) y #318 (operación 371) | Sin voucher; #317 conserva el suyo. |
-
-Depósitos vigentes sin voucher (36):
-
-| Depósito | Banco | Fecha | Monto | Operación | Paga | Cliente (RUC) |
+| Depósito | Banco | Fecha | Monto | Paga | Cliente (RUC) | Motivo |
 |---|---|---|---:|---|---|---|
-| 192 | BCP | 2018-05-09 | 3,000.00 | | E001-20 | 20546233481 |
-| 300 | BCP | 2018-08-10 | 10,000.00 | | E001-34 | 20294921312 |
-| 299 | BCP | 2018-08-17 | 5,000.00 | | E001-34 | 20294921312 |
-| 304 | BBVA | 2018-08-24 | 10,000.00 | | E001-35 | 20294921312 |
-| 302 | BBVA | 2018-10-01 | 5,000.00 | | E001-35 | 20294921312 |
-| 306 | BBVA | 2019-01-08 | 20,000.00 | | E001-47 | 20294921312 |
-| 191 | BCP | 2019-01-18 | 1,192.00 | | E001-14 | 20602039723 |
-| 307 | BBVA | 2019-01-23 | 2,265.00 | | E001-60 | 20602039723 |
-| 309 | BCP | 2019-03-19 | 26,390.00 | | E001-65 | 20101064191 |
-| 311 | BBVA | 2019-04-17 | 2,000.00 | | E001-67 | 20574718326 |
-| 281 | BBVA | 2019-05-31 | 100,000.00 | | E001-48 | 20294921312 |
-| 194 | BCP | 2019-06-10 | 7,519.00 | | E001-70 | 20477905731 |
-| 313 | BBVA | 2019-06-14 | 10,700.00 | | E001-73 | 20602039448 |
-| 318 | BBVA | 2019-06-27 | 2,264.00 | 371 | E001-77 | 20574718326 |
-| 364 | BBVA | 2019-07-05 | 3,577.69 | 399 | E001-81 | 20507667300 |
-| 316 | BBVA | 2019-07-13 | 10,000.00 | 413 | E001-77 | 20574718326 |
-| 193 | BBVA | 2019-08-01 | 733.00 | | E001-20 | 20546233481 |
-| 320 | BCP | 2019-10-30 | 19,975.00 | | E001-84 | 20101064191 |
-| 321 | BCP | 2020-01-17 | 18,535.00 | | E001-86 | 20101064191 |
-| 196 | BBVA | 2020-09-21 | 13,525.12 | 815 | E001-116 | 20605135537 |
-| 339 | BCP | 2020-12-14 | 400.00 | | E001-145 | 20604407355 |
-| 365 | BCP | 2021-03-29 | 5,000.00 | 070010 | E001-144 | 20101064191 |
-| 88 | BCP | 2021-11-06 | 50.00 | | E001-146 | 20605469231 |
-| 198 | BBVA | 2022-02-14 | 10,529.38 | 1061 | E001-189 | 20543616967 |
-| 8 | BCP | 2022-07-27 | 96,750.85 | 132634 | E001-204, E001-205 | 20425123115 |
-| 330 | BCP | 2022-11-10 | 71,256.49 | 643714 | E001-213 | 20425123115 |
-| 323 | BBVA | 2023-01-27 | 529.00 | | E001-216 | 20601074240 |
-| 200 | BCP | 2024-09-12 | 60.00 | | E001-254 | 20570763564 |
-| 201 | BCP | 2024-09-23 | 4,646.00 | | E001-255 | 20570763564 |
-| 202 | BCP | 2024-10-07 | 588.00 | | E001-256 | 20610271571 |
-| 203 | BBVA | 2024-11-09 | 2,500.00 | 1719 | E001-262 | 20611950161 |
-| 204 | BBVA | 2024-11-23 | 4,053.00 | 1736 | E001-262 | 20611950161 |
-| 205 | BCP | 2025-12-18 | 5,984.00 | | E001-303 | 20570763564 |
-| 207 | BCP | 2026-04-24 | 4,506.00 | | E001-310 | 20570763564 |
-| 210 | BBVA | 2026-06-08 | 23,300.00 | | E001-317 | 20521694450 |
-| 211 | BBVA | 2026-07-31 | 22,800.00 | | E001-322 | 20521694450 |
+| 281 | BBVA | 2019-05-31 | 100,000.00 | E001-48 | SIGT (20294921312) | Registro global, sin abono en ningún EECC (caso 1.1). |
+| 311 | BBVA | 2019-04-17 | 2,000.00 | E001-67 | CARE (20574718326) | Falta verificarlo a la vista en `04.BBVA_ABR-19.pdf`, escaneado sin texto (caso 3.2). |
+| 88 | BCP | 2021-11-06 | 50.00 | E001-146 | 20605469231 | El EECC del BCP de noviembre de 2021 en Drive solo cubre del 19 al 30/11 (caso 3.7). |
 
-Regla para completarlos: el enlace es el voucher del abono o, si no hay, el EECC del mismo banco y mes ya
-registrado en otro depósito. Se cargan con una migración (H-09), con la misma verificación de banco y mes
-que la 040.
+Por revisar en el sistema web (no cambian saldos):
+
+| # | Caso | Detalle | Acción |
+|---|---|---|---|
+| 6.1 | Depósito **#195** (EPCM-GEOCONSULT, BBVA, 07/02/2020, S/ 3,384.00, E001-91) | Su voucher enlaza a una hoja de cálculo de Google (`docs.google.com/spreadsheets/...`), no a un EECC ni a un voucher. | Reemplazarlo por el EECC del BBVA de febrero de 2020. |
+| 6.2 | Un mismo archivo enlazado en depósitos de meses distintos | `17aIEYPH…` en #59 (28/05/2020) y #60 (02/06/2020); `1bLhiKlu…` en #338 (01/06/2020), #61 (15/06/2020), #64 y #65 (08/07/2020). Todos del BCP. | Confirmar que cada archivo es el EECC del mes de cada abono; si no, corregir el enlace. |
+| 6.3 | Depósitos iguales el mismo día | #31 y #32 (BCP, 07/05/2018, S/ 2,414.80, NAYLAMP E001-25 y E001-26); #64, #65, #331 y #334 (BCP, 08/07/2020, S/ 59.00, cursos E001-103, -104, -106 y -107). | Confirmar en el EECC que son abonos distintos (2 y 4 abonos), no registros duplicados. |
+| 6.4 | Enlaces con otro formato | 10 depósitos con `…/view?usp=sharing` (#59, #60, #61, #64, #65, #264, #265, #266, #332, #338) y el #195 (6.1). | Funcionan igual; se pueden dejar así. |
+| 6.5 | NC **E001-16** (17/03/2020, S/ 0.00) | Es el único comprobante sin enlace a su PDF. | Subir el PDF a Drive y registrar el enlace. |
+| 6.6 | Número de operación y canal | De los 286 depósitos, 224 siguen sin número de operación y 244 sin canal (casi todos con su EECC ya enlazado). | Se completan al importar los EECC en `tes_movimiento_bancario`: la conciliación automática (número de operación y monto, o fecha y monto únicos) completa el número de operación de los depósitos históricos. El canal no viene en el EECC importado: se completa por migración, como en la 042, o desde el sistema web. |
+
+Regla para los enlaces: el voucher del abono o, si no hay, el EECC del mismo banco y mes. Se cargan con una
+migración (H-09), con la misma verificación de banco y mes que la 040 y la 042.

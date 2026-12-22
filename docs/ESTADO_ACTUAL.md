@@ -5,7 +5,7 @@ Al retomar el trabajo, leer este archivo primero. El detalle de cada hallazgo es
 `docs/migracion-historica.md` (consultar por sección, no completo). Lo que espera decisión de Gerencia o
 Contabilidad está en `docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`.
 
-## Cerrado: lotes 1–15 (migraciones 025–041, aplicadas)
+## Cerrado: lotes 1–15 (migraciones 025–042, aplicadas)
 
 | Mig. | Lote | Mig. | Lote |
 |---|---|---|---|
@@ -15,20 +15,20 @@ Contabilidad está en `docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`.
 | 029 | 4 FCISA | 034 | 9 OHLA |
 | 030 | 5 GBO | 035 / 036 | 10 SIGT / 11 PM PERU (PR #24) |
 | 037 | 12 comprobantes 2023–2026 (8 clientes) | 038 | 13 resto de comprobantes (402/402 cubiertos) |
-| 039 | 14 detracciones (constancias SPOT) | 040 / 041 | 15A / 15B pagos y depósitos (EECC BCP y BBVA) |
+| 039 | 14 detracciones (constancias SPOT) | 040 / 041 / 042 | 15A / 15B / 15C pagos y depósitos (EECC BCP y BBVA) |
 
-Suite: 920 pruebas. Migraciones 001–041 aplicadas.
+Suite: 936 pruebas. Migraciones 001–042 aplicadas.
 
 ## Cifras de control (2026-12-22, con los servicios de la API)
 
 - Comprobantes 402 (324 F + 78 NC): cubiertos por 025–038 = 402; pendientes = 0. Proyectos: 70.
-- Saldos: deuda mayor que la tolerancia 18 fact. / S/ 69,362.47 + USD 4,300.00 (E001-89); en tolerancia 43 fact.
-  / S/ 20.80 y 25 negativas / S/ −5.38; a favor 3 fact. / S/ −10,810.94 (CARE E001-77 −9,499.00, SIGT E001-34
-  −831.94, ECOCEL E001-264 −480.00); pagadas 234. Σ saldos sin corte = 62,866.95 (solo control de regresión).
+- Saldos: deuda mayor que la tolerancia 18 fact. / S/ 69,362.47 + USD 4,300.00 (E001-89); en tolerancia 37 fact.
+  / S/ 15.90 y 25 negativas / S/ −5.56; a favor 3 fact. / S/ −10,810.94 (CARE E001-77 −9,499.00, SIGT E001-34
+  −831.94, ECOCEL E001-264 −480.00); pagadas 240. Σ saldos sin corte = 62,861.87 (solo control de regresión).
 - Detracciones 324: NO_APLICA 117 · NO_UBICADA 21 (22,409) · PENDIENTE 1 (E001-288, 1,274) · REGISTRADA 185
   (418,797; sin `DepositadoPor` solo E001-34 y -48, SIGT).
-- Depósitos 286 vigentes (S/ 3,179,102.87; BBVA 128, BCP 158), todos con la cuenta de su banco: 246 sin N.º de
-  operación, 274 sin canal, 36 sin voucher; sin aplicar solo #262 (S/ 0.60) y #329 (S/ 3,240.00).
+- Depósitos 286 vigentes (S/ 3,179,107.95; BBVA 128, BCP 158), todos con la cuenta de su banco: 224 sin N.º de
+  operación, 244 sin canal, 3 sin voucher (#88, #281, #311); sin aplicar solo #262 (S/ 0.60) y #329 (S/ 3,240.00).
   `tes_cuenta_empresa`: 3 cuentas en soles (corrientes BBVA y BCP, detracciones BN). `tes_movimiento_bancario`
   y `tes_movimiento_detraccion` vacías.
 - Facturas desde 2021-09-01 sin `CondicionPago`: 1 de 143 (E001-182: su PDF no tiene forma de pago).
@@ -36,7 +36,7 @@ Suite: 920 pruebas. Migraciones 001–041 aplicadas.
 Diagnóstico reproducible (solo lectura): `docs/db/verificacion_bloque1_global.sql` y, para pagos y depósitos,
 `docs/db/verificacion_lote15.sql` y `docs/db/verificacion_lote15b.sql` (escrito antes de la 041).
 
-## Plan aprobado: Bloque 1 (lotes 12–15), en este orden
+## Plan aprobado: Bloque 1 (lotes 12–15C), en este orden
 
 1. ✅ **Lote 12 — comprobantes 2023–2026** (037): 57 de 8 clientes contra sus PDF; P38 fusionado en P67, E001-313
    pasó de CVLL (96) a CVSSM (95) con sus depósitos 182/208, tipo PAC «Levantamiento topográfico» (Id 44). Sin
@@ -62,10 +62,15 @@ Diagnóstico reproducible (solo lectura): `docs/db/verificacion_bloque1_global.s
    del 52 (E001-80); PUENTES PIURA #196 a S/ 13,525.12 (op. 815); CARE: op. de 6 depósitos y #316/#317/#318 del
    BCP al BBVA (H-39, nuevo); E001-77 depositada por el cliente; E001-76 con detracción 3,000 (NC E001-14).
    5 saldos cambian: Σ 74,454.76 → 62,866.95. Excluidos: NC E001-67 (céntimo imposible con IGV generado).
-6. **Siguiente — lista de cierre** (`docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`), caso por caso con Gerencia y
+6. ✅ **Lote 15C — datos de los depósitos** (042), verificados en los EECC de Drive: céntimos truncados de 11
+   depósitos y su aplicación; operación, canal (TRANSFERENCIA o DEPOSITO_VENTANILLA: el catálogo no tiene
+   Telecrédito) y voucher de 33 depósitos. 11 saldos cambian: Σ 62,866.95 → 62,861.87; pagadas 234 → 240. Sin
+   voucher quedan 3: #281 (SIGT), #311 (CARE) y #88 (falta el EECC BCP de noviembre de 2021).
+7. **Siguiente — lista de cierre** (`docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`), caso por caso con Gerencia y
    Contabilidad: SIGT (#281, ajuste 1, #329, depositante E001-34/48); CARE (op. 313, #319, #287, E001-67, sobrepago
    8,699); EECC y extracto BN faltantes; abonos «YCA» (2,550) y decisiones contables; facturas sin pago en los
-   EECC; y el cierre de tolerancias (43 + 25 facturas) con ajustes aprobados por Contabilidad.
+   EECC; revisiones en la web de la sección 6 (#195, vouchers de varios meses, posibles duplicados); y el cierre
+   de tolerancias (37 + 25 facturas; antes, verificar E001-239) con ajustes aprobados por Contabilidad.
 
 Cambio de código del lote 15 (PR #30, sin migración): aviso «pago anterior a la emisión», sin bloquear, en el plazo
 de detracción y al aplicar un depósito. La API ya rechaza depósitos con fecha futura (`FECHA_FUTURA`).
