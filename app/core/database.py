@@ -14,11 +14,9 @@ def crear_motor(config: Settings) -> Engine:
         "read_timeout": 15,
         "write_timeout": 15,
     }
-    ruta_ca = config.ruta_ssl_ca
-    if ruta_ca is not None and ruta_ca.is_file():
-        connect_args["ssl_ca"] = str(ruta_ca)
-        connect_args["ssl_verify_cert"] = True
-        connect_args["ssl_verify_identity"] = True
+    contexto = config.contexto_tls()  # verifica certificado y nombre del servidor
+    if contexto is not None:
+        connect_args["ssl"] = contexto
 
     url = URL.create(
         drivername="mysql+pymysql",

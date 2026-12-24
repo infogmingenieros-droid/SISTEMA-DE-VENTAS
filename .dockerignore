@@ -1,0 +1,10 @@
+# Lista de inclusión: la imagen solo recibe lo necesario para ejecutar la API y las
+# migraciones. Nada de .env, certificados, respaldos, documentos ni pruebas.
+*
+!pyproject.toml
+!uv.lock
+!main.py
+!app/
+!migrations/
+**/__pycache__/
+**/*.py[cod]

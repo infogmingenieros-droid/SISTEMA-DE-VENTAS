@@ -26,11 +26,9 @@ def conectar(config: Settings) -> pymysql.connections.Connection[pymysql.cursors
     usuario = config.MIGRACIONES_DB_USER or config.DB_USER
     clave = config.MIGRACIONES_DB_PASSWORD.get_secret_value() or config.DB_PASSWORD
     opciones: dict[str, Any] = {}
-    ruta_ca = config.ruta_ssl_ca
-    if ruta_ca is not None and ruta_ca.is_file():
-        opciones["ssl"] = {"ca": str(ruta_ca)}
-        opciones["ssl_verify_cert"] = True
-        opciones["ssl_verify_identity"] = True
+    contexto = config.contexto_tls()  # el mismo TLS verificado que usa la API
+    if contexto is not None:
+        opciones["ssl"] = contexto
     return pymysql.connect(
         host=config.DB_HOST,
         port=config.DB_PORT,
