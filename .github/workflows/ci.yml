@@ -84,3 +84,29 @@ jobs:
 
       - name: Suite completa con cobertura mínima de 90 %
         run: uv run pytest --cov --cov-report=term --cov-fail-under=90
+
+  imagen:
+    name: Imagen de producción (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: calidad
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Construir la imagen (sin publicarla)
+        run: docker build --tag gm-ventas-backend:ci .
+
+      - name: La imagen arranca y responde en el puerto de PORT
+        run: |
+          docker run --detach --name api --publish 9000:9000 \
+            --env PORT=9000 --env ENTORNO=produccion \
+            --env DB_HOST=mysql.railway.internal --env DB_PORT=3306 --env DB_NAME=ci \
+            --env DB_USER=ci --env DB_PASSWORD=ci \
+            --env JWT_SECRETO=valor-ficticio-del-ci-de-32-caracteres-o-mas \
+            gm-ventas-backend:ci
+          for intento in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:9000/salud; then exit 0; fi
+            sleep 1
+          done
+          docker logs api
+          exit 1

@@ -230,12 +230,72 @@ Los listados devuelven una página (`items`, `total`, `limite`, `desplazamiento`
 - **Trazabilidad:** cada respuesta incluye `X-Request-ID`. Si el cliente envía uno válido, se reutiliza. El mismo identificador aparece en los logs (formato JSON en producción).
 - **Reglas en la base:** cuando un trigger rechaza una operación (`SIGNAL 45000`), la API responde `422 REGLA_NEGOCIO` con el mensaje del trigger.
 - **Salud:** `GET /salud` (proceso vivo) y `GET /salud/listo` (base de datos disponible), para el orquestador de despliegue.
-- **Seguridad de configuración:** fuera de producción la API se niega a arrancar si la base no es local. En producción exige TLS (`DB_SSL_CA`).
+- **Seguridad de configuración:** fuera de producción la API se niega a arrancar si la base no es local. En producción exige TLS verificado (`DB_SSL_CA` o `DB_SSL_CA_PEM`), salvo en la red privada de Railway.
+
+## Despliegue (Railway)
+
+La API se publica como contenedor (`Dockerfile`, Python 3.13 + dependencias de `uv.lock`, usuario sin privilegios). `railway.json` indica a Railway que construya con ese Dockerfile y use `GET /salud` como verificación de salud. Arranca con:
+
+```
+uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers
+```
+
+**Arquitectura recomendada.** El navegador solo habla con el frontend: su servidor sirve la aplicación y reenvía `/api` a esta API por la red privada de Railway (`http://<servicio>.railway.internal:8000`). Así la cookie de sesión queda en el mismo origen (`SameSite=Lax`) y la API no necesita dominio público. Fije `PORT=8000` en la API para que esa dirección sea estable.
+
+### Variables de entorno (producción)
+
+| Variable | Obligatoria | Valor | Notas |
+|---|---|---|---|
+| `ENTORNO` | Sí | `produccion` | Activa las validaciones de producción (TLS, cookie segura). |
+| `PORT` | — | `8000` | Railway la inyecta; fíjela para la red privada. |
+| `DB_HOST` | Sí | Host de MySQL | Con el MySQL de Railway: `${{MySQL.MYSQLHOST}}` (`mysql.railway.internal`). |
+| `DB_PORT` | Sí | Puerto | `${{MySQL.MYSQLPORT}}` o el de Aiven. |
+| `DB_NAME` | Sí | Base | `${{MySQL.MYSQLDATABASE}}` o `gmingenieros`. |
+| `DB_USER` / `DB_PASSWORD` | Sí | Usuario de la API | Con permisos de lectura y escritura sobre la base (sin DDL). |
+| `DB_SSL_CA_PEM` | Según la base | Contenido del certificado CA (PEM) | Obligatorio con una base externa (p. ej. Aiven: su `ca.pem`). Se puede pegar con saltos de línea o escritos como `\n`. |
+| `DB_SSL_CA` | Según la base | Ruta al certificado CA | Alternativa a `DB_SSL_CA_PEM` (no ambas). |
+| `JWT_SECRETO` | Sí | ≥ 32 caracteres aleatorios | `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Cambiarla cierra todas las sesiones. |
+| `CORS_ORIGENES` | Sí | `["https://<dominio-del-frontend>"]` | Lista JSON. Además de CORS, valida el `Origin` del refresco de sesión: incluya el dominio público del frontend. |
+| `DOCS_HABILITADA` | Recomendada | `false` | Oculta `/docs` y `/openapi.json`. |
+| `LOG_FORMATO` / `LOG_NIVEL` | Recomendada | `json` / `INFO` | Registro estructurado con `request_id`. |
+| `COOKIE_SEGURA` / `COOKIE_SAMESITE` | — | `true` / `lax` | Valores por defecto; `none` solo si el frontend estuviera en otro dominio. |
+| `ACCESO_MINUTOS`, `SESION_HORAS`, `LOGIN_INTENTOS_MAX`, `LOGIN_BLOQUEO_MINUTOS` | — | 15, 12, 5, 15 | Valores por defecto de la sesión y del bloqueo de ingreso. |
+| `MIGRACIONES_DB_USER` / `MIGRACIONES_DB_PASSWORD` | — | Usuario con DDL | Solo para la herramienta de migraciones; por defecto usa el de la API. |
+| `HOST` | — | `::` | Solo si la red privada exige IPv6 (entornos antiguos de Railway). |
+
+**TLS de la base.** En producción la API se niega a arrancar sin un certificado CA válido (verifica certificado y nombre del servidor). La única excepción es la red privada de Railway (`*.railway.internal`), cuyo tráfico ya viaja cifrado y no sale a internet. Un error de configuración nunca muestra los valores recibidos.
+
+### Base de datos y migraciones (manuales)
+
+El contenedor **no** ejecuta migraciones al arrancar: se aplican a mano cuando la base está lista y revisada.
+
+1. **Carga inicial** (solo con un MySQL nuevo): restaurar un respaldo de la base depurada, con rutinas y triggers. El respaldo ya incluye la tabla de control `sis_migracion`.
+2. **Estado y aplicación** desde el contenedor desplegado ([CLI de Railway](https://docs.railway.com/guides/cli)):
+
+```bash
+railway ssh --service <servicio-api>
+python -m app.herramientas.migrar                                      # estado: aplicadas y pendientes
+python -m app.herramientas.migrar --aplicar --confirmar-produccion     # aplica lo pendiente
+```
+
+3. **Primer administrador** (solo si la base no tiene usuarios del sistema; la clave se pide de forma oculta):
+
+```bash
+python -m app.herramientas.crear_admin --usuario <usuario> --correo <correo> --nombre "<Nombre>"
+```
+
+### Prueba local de la imagen
+
+```bash
+docker build -t gm-ventas-backend .
+docker run --rm -p 8000:8000 --env-file .env.produccion gm-ventas-backend   # archivo local, nunca versionado
+```
 
 ## Estructura
 
 ```
 main.py              punto de entrada ASGI (uvicorn main:app)
+Dockerfile           imagen de producción (railway.json: construcción y salud en Railway)
 app/aplicacion.py    fábrica de la aplicación: middleware, manejadores de error y routers
 app/api/salud.py     endpoints de salud
 app/api/v1/          endpoints REST (versión 1)
