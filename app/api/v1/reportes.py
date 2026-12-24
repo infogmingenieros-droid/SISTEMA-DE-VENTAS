@@ -7,6 +7,7 @@ y resumen gerencial: `reportes:gerenciales`.
 
 from datetime import date
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ from app.core.tiempo import hoy_peru
 from app.exportacion import reportes as exportables
 from app.exportacion.excel import a_excel
 from app.exportacion.pdf import a_pdf
-from app.exportacion.tabla import Reporte
+from app.exportacion.tabla import Reporte, ascii_de, nombre_de_archivo
 from app.models.catalogo import LineaServicioDB, TipoEntregableDB
 from app.schemas.comprobante import numero_comprobante
 from app.schemas.reporte import (
@@ -64,6 +65,20 @@ ARCHIVOS: dict[int | str, dict[str, Any]] = {
 }
 
 
+def descarga(nombre: str, extension: str) -> str:
+    """Cabecera Content-Disposition (RFC 6266 y RFC 5987) con un nombre natural: `filename*`
+    en UTF-8 (tildes y espacios) y `filename` en ASCII para los clientes antiguos. `filename*`
+    va primero porque el frontend toma el primer nombre de la cabecera."""
+    archivo = f"{nombre_de_archivo(nombre)}.{extension}"
+    alternativo = f"{ascii_de(nombre)}.{extension}"
+    return f"attachment; filename*=UTF-8''{quote(archivo, safe='')}; filename=\"{alternativo}\""
+
+
+def _autor(actual: UsuarioActual) -> str:
+    """Nombre completo de quien genera el reporte (o su usuario, si no lo tiene)."""
+    return (actual.nombre_completo or "").strip() or actual.usuario
+
+
 def _archivo(reporte: Reporte, formato: Formato) -> Response:
     if formato == "xlsx":
         contenido, tipo, extension = a_excel(reporte), XLSX, "xlsx"
@@ -72,9 +87,7 @@ def _archivo(reporte: Reporte, formato: Formato) -> Response:
     return Response(
         content=contenido,
         media_type=tipo,
-        headers={
-            "Content-Disposition": f'attachment; filename="{reporte.nombre_archivo}.{extension}"'
-        },
+        headers={"Content-Disposition": descarga(reporte.nombre_archivo, extension)},
     )
 
 
@@ -119,7 +132,12 @@ def cuentas_por_cobrar(
     datos = cxc.cartera(db, corte=_hasta(corte), id_contratante=id_contratante, moneda=moneda)
     if formato != "json":
         reporte = exportables.cartera(
-            datos, agrupar=agrupar, encabezado=[exportables.empresa(db)], usuario=actual.usuario
+            datos,
+            agrupar=agrupar,
+            emisor=exportables.emisor(db),
+            usuario=_autor(actual),
+            moneda=moneda,
+            id_contratante=id_contratante,
         )
         return _archivo(reporte, formato)
     return Cartera(
@@ -205,7 +223,7 @@ def estado_de_cuenta(
     )
     if formato != "json":
         reporte = exportables.estado_de_cuenta(
-            datos, encabezado=[exportables.empresa(db)], usuario=actual.usuario
+            datos, emisor=exportables.emisor(db), usuario=_autor(actual)
         )
         return _archivo(reporte, formato)
     return EstadoDeCuenta(
@@ -308,8 +326,8 @@ def reporte_de_experiencia(
         reporte = exportables.experiencia(
             datos,
             especialidad=especialidad,
-            encabezado=[exportables.empresa(db)],
-            usuario=actual.usuario,
+            emisor=exportables.emisor(db),
+            usuario=_autor(actual),
             canceladas=solo_canceladas,
         )
         return _archivo(reporte, formato)
@@ -378,7 +396,7 @@ def resumen_gerencial(
     datos = gerencial.resumen(db, anio=anio or hoy_peru().year)
     if formato != "json":
         reporte = exportables.gerencial(
-            datos, encabezado=[exportables.empresa(db)], usuario=actual.usuario
+            datos, emisor=exportables.emisor(db), usuario=_autor(actual)
         )
         return _archivo(reporte, formato)
     return ResumenGerencial(

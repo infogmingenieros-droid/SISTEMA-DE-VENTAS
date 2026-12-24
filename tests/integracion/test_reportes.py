@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -218,6 +219,11 @@ def test_cartera_en_excel_y_pdf(
     cliente = f.crear_cliente(db)
     factura = f.crear_comprobante(db, id_cliente=cliente)
     f.crear_detraccion(db, factura, estado="NO_APLICA")
+    pagada_de_mas = f.crear_comprobante(db, id_cliente=cliente, fecha=date(2026, 2, 1))
+    f.crear_detraccion(db, pagada_de_mas, estado="NO_APLICA")
+    f.registrar_pago(db, pagada_de_mas, monto=D("1200.00"), fecha=date(2026, 2, 5))
+    dolares = f.crear_comprobante(db, id_cliente=cliente, fecha=date(2026, 3, 1), moneda="USD")
+    f.crear_detraccion(db, dolares, estado="NO_APLICA")
 
     por_factura = _get(
         cliente_http, gerencia, "cuentas-por-cobrar", formato="xlsx", agrupar="FACTURA"
@@ -229,9 +235,21 @@ def test_cartera_en_excel_y_pdf(
     )
 
     assert por_factura.headers["content-type"] == XLSX
-    assert "cuentas_por_cobrar_" in por_factura.headers["content-disposition"]
+    disposicion = por_factura.headers["content-disposition"]
+    nombre = f"Cuentas por cobrar - {hoy_peru():%d-%m-%Y}.xlsx"
+    assert disposicion == (
+        f"attachment; filename*=UTF-8''{quote(nombre, safe='')}; filename=\"{nombre}\""
+    )
     libro = load_workbook(BytesIO(por_factura.content))
-    assert libro.sheetnames == ["Saldos en PEN"]
+    assert libro.sheetnames == ["Saldos en soles (PEN)", "Saldos en dólares (USD)"]
+    soles, dolares_ = ([str(c.value) for fila in h.iter_rows() for c in fila] for h in libro)
+    nota = "Pagos de más por devolver o aplicar (PEN): S/ 20.00 en 1 factura."
+    # Cada hoja muestra solo la nota de su moneda.
+    assert nota in soles and not any("Pagos de más por" in v for v in dolares_)
+    # El pie y las propiedades llevan el nombre completo de quien lo generó, no su usuario.
+    assert libro.properties.creator.startswith("Usuario de Prueba")
+    pie = [c.value for fila in libro.worksheets[0].iter_rows() for c in fila if c.value]
+    assert any(str(v).startswith("Generado el ") and "Usuario de Prueba" in str(v) for v in pie)
     valores = [c.value for fila in libro.worksheets[0].iter_rows() for c in fila]
     assert "Comprobante" in valores and "Días de atraso" in valores
     assert "Facturas" in [
@@ -339,6 +357,28 @@ def test_validaciones_del_estado_de_cuenta(
             cliente_http, gerencia, "estado-de-cuenta", id_contratante=cliente, formato=formato
         )
         assert archivo.headers["content-type"] == tipo
+
+
+def test_estado_de_cuenta_sin_pendientes_con_nombre_natural(
+    db: Session, cliente_http: TestClient, gerencia: SesionPrueba
+) -> None:
+    cliente = f.crear_cliente(db, nombre='CONSORCIO VIAL Ñ/2 "NORTE" S.A.C.')
+
+    archivo = _get(
+        cliente_http, gerencia, "estado-de-cuenta", id_contratante=cliente, formato="xlsx"
+    )
+
+    disposicion = archivo.headers["content-disposition"]
+    assert disposicion.startswith(
+        "attachment; filename*=UTF-8''"
+        + quote("Estado de cuenta - CONSORCIO VIAL Ñ 2 NORTE S.A.C. (PEN) - ", safe="")
+    )
+    assert 'filename="Estado de cuenta - CONSORCIO VIAL N 2 NORTE S.A.C. (PEN) - ' in disposicion
+    assert disposicion.endswith('.xlsx"')
+    pendientes = load_workbook(BytesIO(archivo.content))["Facturas con saldo al cierre"]
+    textos = [c.value for fila in pendientes.iter_rows() for c in fila if c.value]
+    assert "Al cierre del período no registra comprobantes pendientes de pago." in textos
+    assert "TOTAL" not in textos and pendientes.auto_filter.ref is None
 
 
 # ----------------------------------------------------------------------------- experiencia
@@ -457,7 +497,10 @@ def test_reporte_de_experiencia(
         for c in fila_
     ]
     assert "Especialidad: Seguridad y Salud en el Trabajo / Monitoreo ocupacional" in textos
-    assert "Monto facturado acumulado" in textos
+    assert "Acumulado (S/)" in textos and "TOTAL ACREDITADO" in textos
+    assert especialidad.headers["content-disposition"].endswith(
+        f'filename="Experiencia del postor - {hoy_peru():%d-%m-%Y}.xlsx"'
+    )
     pdf = _get(cliente_http, gerencia, "experiencia", formato="pdf", desde="2026-01-01")
     assert pdf.content.startswith(b"%PDF-")
 
@@ -515,9 +558,9 @@ def test_resumen_gerencial(db: Session, cliente_http: TestClient, gerencia: Sesi
         "Cobranza por banco",
         "Cuentas por cobrar",
     ]
-    assert _get(cliente_http, gerencia, "resumen-gerencial", formato="pdf").content.startswith(
-        b"%PDF-"
-    )
+    pdf = _get(cliente_http, gerencia, "resumen-gerencial", anio=2026, formato="pdf")
+    assert pdf.content.startswith(b"%PDF-")
+    assert pdf.headers["content-disposition"].endswith('filename="Resumen gerencial 2026.pdf"')
 
 
 # ----------------------------------------------------------------------------- permisos
