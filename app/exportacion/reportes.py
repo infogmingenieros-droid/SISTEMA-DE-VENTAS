@@ -1,54 +1,124 @@
-"""Definición exportable (Excel y PDF) de cada reporte."""
+"""Definición exportable (Excel y PDF) de cada reporte.
+
+Solo presenta lo que calculan los servicios (cxc, experiencia, gerencial): no recalcula
+saldos ni importes. Los indicadores son totales o cocientes de esos mismos importes.
+"""
 
 from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.tiempo import ahora_utc
 from app.dominio.cxc import TRAMOS
-from app.exportacion.tabla import Columna, Reporte, Seccion, Valor
+from app.exportacion.tabla import (
+    Columna,
+    Emisor,
+    Indicador,
+    Reporte,
+    Seccion,
+    Valor,
+    monto,
+)
 from app.models.referencia import EmpresaEmisoraDB
 from app.schemas.comprobante import numero_comprobante
-from app.services.cxc import Cartera, EstadoDeCuenta
+from app.services.cxc import Cartera, EstadoDeCuenta, TotalCartera
 from app.services.experiencia import Experiencia, FilaExperiencia
 from app.services.gerencial import Monto, ResumenGerencial
 
 MESES = (
-    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
-)  # fmt: skip
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
 CERO = Decimal("0.00")
+MONEDAS = {"PEN": "soles (PEN)", "USD": "dólares (USD)"}
+NOMBRES_DE_MONEDA = {"PEN": "Soles (PEN)", "USD": "Dólares (USD)"}
+TIPOS_DE_MOVIMIENTO = {
+    "FACTURA": "Factura",
+    "NOTA_CREDITO": "Nota de crédito",
+    "DETRACCION": "Detracción",
+    "PAGO": "Pago",
+    "AJUSTE": "Ajuste",
+}
+CONDICIONES = {"CONTADO": "Contado", "CREDITO": "Crédito"}  # catálogo SUNAT, con tilde
+SIN_PENDIENTES = "Al cierre del período no registra comprobantes pendientes de pago."
 
 
-def empresa(db: Session) -> str:
-    emisora = db.scalars(
+def emisor(db: Session) -> Emisor:
+    """Empresa emisora actual (GM Ingenieros); si no está registrada, la de siempre."""
+    actual = db.scalars(
         select(EmpresaEmisoraDB).where(EmpresaEmisoraDB.es_actual.is_(True))
     ).first()
-    return f"{emisora.razon_social} - RUC {emisora.ruc}" if emisora else ""
+    return Emisor(actual.razon_social, actual.ruc) if actual else Emisor()
 
 
 def _f(fecha: date) -> str:
     return f"{fecha:%d/%m/%Y}"
 
 
+def _periodo(desde: date, hasta: date) -> str:
+    return f"{_f(desde)} al {_f(hasta)}"
+
+
 def _columnas_tramos() -> list[Columna]:
-    return [Columna(t.codigo.lower(), t.nombre, "dinero", 12) for t in TRAMOS]
+    return [
+        Columna(
+            t.codigo.lower(),
+            t.nombre.removesuffix(" días"),
+            "dinero",
+            11,
+            grupo="Saldo por días de atraso",
+        )
+        for t in TRAMOS
+    ]
 
 
 def _tramos(por_tramo: dict[str, Decimal]) -> dict[str, Valor]:
     return {codigo.lower(): monto for codigo, monto in por_tramo.items()}
 
 
+def _por_moneda(
+    totales: Sequence[TotalCartera], valor: str, titulo: str, *, destacado: bool = False
+) -> Indicador:
+    """Tarjeta de un importe por moneda: el de soles como cifra y el de dólares de detalle."""
+    principal = next((t for t in totales if t.moneda == "PEN"), totales[0] if totales else None)
+    otros = [t for t in totales if t is not principal]
+    return Indicador(
+        titulo,
+        getattr(principal, valor) if principal else CERO,
+        moneda=principal.moneda if principal else "PEN",
+        detalle=" · ".join(f"y {monto(getattr(t, valor), t.moneda)}" for t in otros) or None,
+        destacado=destacado,
+    )
+
+
 # ----------------------------------------------------------------------------- cartera
 
 
-def cartera(datos: Cartera, *, agrupar: str, encabezado: Sequence[str], usuario: str) -> Reporte:
+def cartera(
+    datos: Cartera,
+    *,
+    agrupar: str,
+    emisor: Emisor,
+    usuario: str,
+    moneda: str | None = None,
+    id_contratante: int | None = None,
+) -> Reporte:
     secciones: list[Seccion] = []
     for total in datos.totales:
-        moneda = total.moneda
+        codigo = total.moneda
         totales: dict[str, Valor] = {
             "saldo": total.saldo,
             "vencido": total.vencido,
@@ -56,16 +126,16 @@ def cartera(datos: Cartera, *, agrupar: str, encabezado: Sequence[str], usuario:
         }
         if agrupar == "FACTURA":
             columnas = [
-                Columna("comprobante", "Comprobante", ancho=14),
-                Columna("emision", "Emisión", "fecha", 11),
-                Columna("cliente", "Cliente", ancho=34),
-                Columna("ruc", "RUC", ancho=12),
-                Columna("condicion", "Condición", ancho=10),
-                Columna("total", "Total", "dinero", 13),
-                Columna("saldo", "Saldo", "dinero", 13),
-                Columna("vencido", "Vencido", "dinero", 13),
-                Columna("vencimiento", "Vencimiento pendiente", "fecha", 12),
-                Columna("dias", "Días de atraso", "entero", 9),
+                Columna("comprobante", "Comprobante", ancho=10),
+                Columna("emision", "Emisión", "fecha", 9),
+                Columna("cliente", "Cliente", ancho=30, envolver=True, maximo=42),
+                Columna("ruc", "RUC", ancho=10),
+                Columna("condicion", "Condición", ancho=9),
+                Columna("total", "Total", "dinero", 11),
+                Columna("saldo", "Saldo", "dinero", 11),
+                Columna("vencido", "Vencido", "dinero", 11),
+                Columna("vencimiento", "Vence", "fecha", 9),
+                Columna("dias", "Días de atraso", "entero", 7),
                 *_columnas_tramos(),
             ]
             filas = [
@@ -76,7 +146,10 @@ def cartera(datos: Cartera, *, agrupar: str, encabezado: Sequence[str], usuario:
                     "emision": f.cobranza.factura.fecha_emision,
                     "cliente": f.cobranza.razon_social,
                     "ruc": f.cobranza.numero_documento,
-                    "condicion": f.cobranza.factura.condicion_pago or "",
+                    "condicion": CONDICIONES.get(
+                        f.cobranza.factura.condicion_pago or "",
+                        (f.cobranza.factura.condicion_pago or "").capitalize(),
+                    ),
                     "total": f.cobranza.movimientos.total,
                     "saldo": f.cobranza.saldo.saldo,
                     "vencido": f.antiguedad.vencido,
@@ -85,17 +158,18 @@ def cartera(datos: Cartera, *, agrupar: str, encabezado: Sequence[str], usuario:
                     **_tramos(f.antiguedad.por_tramo),
                 }
                 for f in datos.filas
-                if f.cobranza.factura.moneda == moneda
+                if f.cobranza.factura.moneda == codigo
             ]
-            totales["comprobante"] = f"TOTAL ({total.facturas})"
+            totales["comprobante"] = "TOTAL"
+            totales["cliente"] = f"{total.facturas} factura{'s' if total.facturas != 1 else ''}"
         else:
             columnas = [
-                Columna("cliente", "Cliente", ancho=36),
-                Columna("ruc", "RUC", ancho=12),
-                Columna("facturas", "Facturas", "entero", 8),
-                Columna("saldo", "Saldo", "dinero", 13),
-                Columna("vencido", "Vencido", "dinero", 13),
-                Columna("dias", "Días de atraso", "entero", 9),
+                Columna("cliente", "Cliente", ancho=34, envolver=True, maximo=46),
+                Columna("ruc", "RUC", ancho=10),
+                Columna("facturas", "Facturas", "entero", 7),
+                Columna("saldo", "Saldo", "dinero", 11),
+                Columna("vencido", "Vencido", "dinero", 11),
+                Columna("dias", "Días de atraso", "entero", 7),
                 *_columnas_tramos(),
             ]
             filas = [
@@ -109,45 +183,82 @@ def cartera(datos: Cartera, *, agrupar: str, encabezado: Sequence[str], usuario:
                     **_tramos(c.por_tramo),
                 }
                 for c in datos.por_cliente()
-                if c.moneda == moneda
+                if c.moneda == codigo
             ]
             totales.update(cliente="TOTAL", facturas=total.facturas)
-        secciones.append(Seccion(f"Saldos en {moneda}", columnas, filas, totales))
-    notas = [
-        "Los pagos cubren primero las cuotas más antiguas. Las facturas al contado, o sin "
-        "condición de pago, vencen el día de su emisión.",
-        *(
-            f"Pagos de más por devolver o aplicar ({t.moneda}): {t.a_favor:,.2f} en "
-            f"{t.facturas_a_favor} facturas."
-            for t in datos.totales
-            if t.a_favor
-        ),
+        notas = (
+            [
+                f"Pagos de más por devolver o aplicar ({codigo}): "
+                f"{monto(total.a_favor, codigo)} en {total.facturas_a_favor} "
+                f"factura{'s' if total.facturas_a_favor != 1 else ''}."
+            ]
+            if total.a_favor
+            else []
+        )
+        secciones.append(
+            Seccion(
+                f"Saldos en {MONEDAS.get(codigo, codigo)}",
+                columnas,
+                filas,
+                totales,
+                moneda=codigo,
+                notas=notas,
+            )
+        )
+    clientes = datos.por_cliente()
+    parametros = [
+        ("Saldos al", _f(datos.corte)),
+        ("Agrupación", "Por factura" if agrupar == "FACTURA" else "Por cliente"),
+        ("Moneda", NOMBRES_DE_MONEDA.get(moneda, moneda) if moneda else "Todas"),
     ]
+    if id_contratante is not None and clientes:
+        parametros.append(
+            ("Cliente", f"{clientes[0].razon_social} - {clientes[0].numero_documento}")
+        )
     return Reporte(
-        titulo="Cuentas por cobrar: antigüedad de saldos",
-        nombre_archivo=f"cuentas_por_cobrar_{datos.corte:%Y-%m-%d}",
-        encabezado=[*encabezado, f"Saldos al {_f(datos.corte)}"],
+        titulo="Cuentas por cobrar",
+        subtitulo="Antigüedad de saldos",
+        nombre_archivo=f"Cuentas por cobrar - {datos.corte:%d-%m-%Y}",
+        emisor=emisor,
+        parametros=parametros,
+        indicadores=[
+            _por_moneda(datos.totales, "saldo", "Total por cobrar", destacado=True),
+            _por_moneda(datos.totales, "vencido", "Total vencido"),
+            Indicador("Clientes", len({c.id_contratante for c in clientes}), "entero"),
+            Indicador("Facturas", sum(t.facturas for t in datos.totales), "entero"),
+        ],
         secciones=secciones
-        or [Seccion("Sin saldos por cobrar", [Columna("cliente", "Cliente")], [])],
+        or [
+            Seccion(
+                "Saldos por cobrar",
+                [Columna("cliente", "Cliente")],
+                [],
+                nota_vacia="No hay saldos por cobrar a la fecha de corte.",
+            )
+        ],
         generado_por=usuario,
         generado_en=ahora_utc(),
-        notas=notas,
+        notas=[
+            "Los pagos cubren primero las cuotas más antiguas. Las facturas al contado, o sin "
+            "condición de pago, vencen el día de su emisión.",
+        ],
     )
 
 
 # ----------------------------------------------------------------------------- estado de cuenta
 
 
-def estado_de_cuenta(datos: EstadoDeCuenta, *, encabezado: Sequence[str], usuario: str) -> Reporte:
+def estado_de_cuenta(datos: EstadoDeCuenta, *, emisor: Emisor, usuario: str) -> Reporte:
+    codigo = datos.moneda
     columnas = [
-        Columna("fecha", "Fecha", "fecha", 11),
-        Columna("tipo", "Tipo", ancho=13),
-        Columna("documento", "Documento", ancho=18),
-        Columna("referencia", "Factura", ancho=14),
-        Columna("detalle", "Detalle", ancho=34),
-        Columna("cargo", "Cargo", "dinero", 13),
-        Columna("abono", "Abono", "dinero", 13),
-        Columna("saldo", "Saldo", "dinero", 13),
+        Columna("fecha", "Fecha", "fecha", 8),
+        Columna("tipo", "Tipo", ancho=10),
+        Columna("documento", "Documento", ancho=11),
+        Columna("referencia", "Factura", ancho=10),
+        Columna("detalle", "Detalle", ancho=30, envolver=True, maximo=40),
+        Columna("cargo", "Cargo", "dinero", 10),
+        Columna("abono", "Abono", "dinero", 10),
+        Columna("saldo", "Saldo", "dinero", 10),
     ]
     filas: list[dict[str, Valor]] = [
         {"fecha": datos.desde, "detalle": "Saldo inicial", "saldo": datos.saldo_inicial}
@@ -155,7 +266,7 @@ def estado_de_cuenta(datos: EstadoDeCuenta, *, encabezado: Sequence[str], usuari
     filas += [
         {
             "fecha": m.fecha,
-            "tipo": m.tipo.replace("_", " ").capitalize(),
+            "tipo": TIPOS_DE_MOVIMIENTO.get(m.tipo, m.tipo.replace("_", " ").capitalize()),
             "documento": m.documento,
             "referencia": m.referencia,
             "detalle": m.detalle,
@@ -168,8 +279,8 @@ def estado_de_cuenta(datos: EstadoDeCuenta, *, encabezado: Sequence[str], usuari
     pendientes = Seccion(
         "Facturas con saldo al cierre",
         [
-            Columna("comprobante", "Comprobante", ancho=16),
-            Columna("emision", "Emisión", "fecha", 11),
+            Columna("comprobante", "Comprobante", ancho=12),
+            Columna("emision", "Emisión", "fecha", 10),
             Columna("saldo", "Por cobrar", "dinero", 14),
             Columna("detraccion", "Detracción por depositar", "dinero", 16),
         ],
@@ -186,15 +297,42 @@ def estado_de_cuenta(datos: EstadoDeCuenta, *, encabezado: Sequence[str], usuari
             "comprobante": "TOTAL",
             "saldo": sum((p.saldo for p in datos.pendientes), CERO),
             "detraccion": datos.detraccion_por_depositar,
-        },
+        }
+        if datos.pendientes
+        else None,
+        moneda=codigo,
+        nota_vacia=SIN_PENDIENTES,
     )
+    notas = [
+        "Cargos: facturas y ajustes por pagos de más. Abonos: notas de crédito, detracción "
+        "depositada por el cliente, pagos y ajustes por diferencias.",
+    ]
+    if datos.detraccion_por_depositar:
+        notas.append(
+            f"Del saldo final, {monto(datos.detraccion_por_depositar, codigo)} corresponden a "
+            "detracción que el cliente debe depositar en la cuenta de detracciones de GM "
+            "(Banco de la Nación)."
+        )
     return Reporte(
-        titulo="Estado de cuenta del cliente",
-        nombre_archivo=f"estado_de_cuenta_{datos.numero_documento}_{datos.hasta:%Y-%m-%d}",
-        encabezado=[
-            *encabezado,
-            f"Cliente: {datos.razon_social} - {datos.numero_documento}",
-            f"Moneda: {datos.moneda} | Del {_f(datos.desde)} al {_f(datos.hasta)}",
+        titulo="Estado de cuenta",
+        subtitulo="Cargos, abonos y saldo del cliente",
+        nombre_archivo=(
+            f"Estado de cuenta - {datos.razon_social} ({codigo}) - "
+            f"{datos.desde:%d-%m-%Y} al {datos.hasta:%d-%m-%Y}"
+        ),
+        emisor=emisor,
+        parametros=[
+            ("Cliente", datos.razon_social),
+            ("RUC", datos.numero_documento),
+            ("Moneda", NOMBRES_DE_MONEDA.get(codigo, codigo)),
+            ("Periodo", _periodo(datos.desde, datos.hasta)),
+        ],
+        titulo_indicadores="Resumen del periodo",
+        indicadores=[
+            Indicador("Saldo inicial", datos.saldo_inicial, moneda=codigo),
+            Indicador("Cargos", datos.cargos, moneda=codigo),
+            Indicador("Abonos", datos.abonos, moneda=codigo),
+            Indicador("Saldo final", datos.saldo_final, moneda=codigo, destacado=True),
         ],
         secciones=[
             Seccion(
@@ -207,18 +345,15 @@ def estado_de_cuenta(datos: EstadoDeCuenta, *, encabezado: Sequence[str], usuari
                     "abono": datos.abonos,
                     "saldo": datos.saldo_final,
                 },
+                moneda=codigo,
             ),
             pendientes,
         ],
         generado_por=usuario,
         generado_en=ahora_utc(),
-        notas=[
-            "Cargos: facturas y ajustes por pagos de más. Abonos: notas de crédito, detracción "
-            "depositada por el cliente, pagos y ajustes por diferencias.",
-            f"Del saldo final, {datos.detraccion_por_depositar:,.2f} corresponden a detracción "
-            "que el cliente debe depositar en la cuenta de detracciones de GM (Banco de la "
-            "Nación).",
-        ],
+        notas=notas,
+        horizontal=False,
+        tamano_fuente=7.5,
     )
 
 
@@ -233,41 +368,41 @@ def _evidencia(fila: FilaExperiencia) -> str:
     ]
     if fila.constancia_detraccion:
         partes.append(f"Detracción: constancia {fila.constancia_detraccion}")
-    return "; ".join(partes)
+    return "\n".join(partes)
 
 
 def experiencia(
     datos: Experiencia,
     *,
     especialidad: str,
-    encabezado: Sequence[str],
+    emisor: Emisor,
     usuario: str,
     canceladas: bool,
 ) -> Reporte:
     columnas = [
-        Columna("numero", "N°", "entero", 4),
-        Columna("cliente", "Cliente", ancho=24),
-        Columna("objeto", "Objeto del contrato", ancho=30),
-        Columna("contrato", "N° contrato / O/S", ancho=14),
-        Columna("comprobante", "Comprobante de pago", ancho=13),
-        Columna("fecha", "Fecha del comprobante", "fecha", 11),
-        Columna("cancelacion", "Fecha de cancelación", "fecha", 11),
-        Columna("conformidad", "Fecha de conformidad", "fecha", 11),
-        Columna("proveniente", "Experiencia proveniente de", ancho=14),
-        Columna("moneda", "Moneda", ancho=7),
-        Columna("importe", "Importe", "dinero", 12),
-        Columna("tipo_cambio", "Tipo de cambio venta", "tipo_cambio", 9),
-        Columna("soles", "Monto en soles", "dinero", 12),
-        Columna("acumulado", "Monto facturado acumulado", "dinero", 13),
-        Columna("evidencia", "Acreditación de la cancelación", ancho=30),
+        Columna("numero", "N.º", "entero", 2),
+        Columna("cliente", "Cliente", ancho=18, envolver=True, maximo=34),
+        Columna("objeto", "Objeto del contrato", ancho=30, envolver=True, maximo=48),
+        # Como en el Anexo oficial: «N.º contrato / O/S / comprobante de pago» en una columna
+        # (el contrato, si lo hay, y debajo el comprobante, que nunca se parte).
+        Columna("contrato", "N.º contrato / O/S / comprobante", ancho=9, envolver=True, maximo=22),
+        Columna("fecha", "F. Emisión", "fecha", 7),
+        Columna("cancelacion", "F. Cancelación", "fecha", 7),
+        Columna("conformidad", "F. Conformidad", "fecha", 7),
+        Columna("proveniente", "Experiencia proveniente de", ancho=9, envolver=True, maximo=22),
+        Columna("moneda", "Moneda", ancho=4),
+        Columna("importe", "Importe", "dinero", 8),
+        Columna("tipo_cambio", "T.C.", "tipo_cambio", 5),
+        Columna("soles", "Monto (S/)", "dinero", 8, moneda="PEN"),
+        Columna("acumulado", "Acumulado (S/)", "dinero", 8, moneda="PEN"),
+        Columna("evidencia", "Acreditación de la cancelación", ancho=15, envolver=True, maximo=36),
     ]
     filas = [
         {
             "numero": f.numero,
-            "cliente": f"{f.cliente} ({f.ruc})",
+            "cliente": f"{f.cliente}\nRUC {f.ruc}",
             "objeto": f.objeto,
-            "contrato": f.contrato,
-            "comprobante": f.comprobante,
+            "contrato": "\n".join(x for x in (f.contrato, f.comprobante) if x),
             "fecha": f.fecha_emision,
             "cancelacion": f.fecha_cancelacion,
             "conformidad": f.fecha_conformidad,
@@ -285,21 +420,29 @@ def experiencia(
         }
         for f in datos.filas
     ]
+    cantidad = len(datos.filas)
     return Reporte(
         titulo="Experiencia del postor en la especialidad",
-        nombre_archivo=f"experiencia_{datos.hasta:%Y-%m-%d}",
-        encabezado=[
-            *encabezado,
-            f"Especialidad: {especialidad}",
-            f"Comprobantes emitidos del {_f(datos.desde)} al {_f(datos.hasta)}"
-            + (" (solo cancelados)" if canceladas else " (incluye comprobantes con saldo)"),
+        subtitulo="Anexo de experiencia · Ley N.º 32069 y su Reglamento",
+        nombre_archivo=f"Experiencia del postor - {datos.hasta:%d-%m-%Y}",
+        emisor=emisor,
+        parametros=[
+            ("Especialidad", especialidad),
+            ("Emitidos", _periodo(datos.desde, datos.hasta)),
+            ("Comprobantes", "Solo cancelados" if canceladas else "Incluye comprobantes con saldo"),
         ],
         secciones=[
             Seccion(
-                "Detalle",
+                "Detalle de la experiencia",
                 columnas,
                 filas,
-                {"cliente": f"TOTAL ({len(datos.filas)})", "soles": datos.total_soles},
+                {
+                    "cliente": "TOTAL ACREDITADO",
+                    "objeto": f"{cantidad} comprobante{'s' if cantidad != 1 else ''}",
+                    "soles": datos.total_soles,
+                },
+                clave_moneda="moneda",
+                nota_vacia="No hay comprobantes que acrediten experiencia con estos filtros.",
             )
         ],
         generado_por=usuario,
@@ -311,18 +454,25 @@ def experiencia(
             "En moneda extranjera, verifique el tipo de cambio venta publicado por la SBS en la "
             "fecha que exijan las bases.",
         ],
+        tamano_fuente=7.5,
     )
 
 
 # ----------------------------------------------------------------------------- gerencial
 
 
-def gerencial(datos: ResumenGerencial, *, encabezado: Sequence[str], usuario: str) -> Reporte:
+def _porcentaje(parte: Decimal, total: Decimal) -> Decimal | None:
+    if not total:
+        return None
+    return (parte * 100 / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def gerencial(datos: ResumenGerencial, *, emisor: Emisor, usuario: str) -> Reporte:
     meses = Seccion(
         "Facturación y cobranza por mes",
         [
             Columna("mes", "Mes", ancho=12),
-            Columna("facturas", "Facturas", "entero", 9),
+            Columna("facturas", "Facturas", "entero", 8),
             Columna("valor_venta", "Valor de venta", "dinero", 14),
             Columna("total", "Total facturado", "dinero", 14),
             Columna("notas", "Notas de crédito", "dinero", 14),
@@ -350,24 +500,28 @@ def gerencial(datos: ResumenGerencial, *, encabezado: Sequence[str], usuario: st
             "neto": datos.total_neto,
             "cobrado": datos.total_cobrado,
         },
+        moneda="PEN",
     )
 
-    def montos(titulo: str, encabezado_nombre: str, filas: Sequence[Monto]) -> Seccion:
+    def montos(titulo: str, nombre: str, importe: str, filas: Sequence[Monto]) -> Seccion:
         return Seccion(
             titulo,
             [
-                Columna("nombre", encabezado_nombre, ancho=30),
-                Columna("monto", "Soles", "dinero", 16),
+                Columna("nombre", nombre, ancho=30, envolver=True, maximo=44),
+                Columna("monto", importe, "dinero", 14),
             ],
             [{"nombre": f.nombre, "monto": f.monto} for f in filas],
             {"nombre": "TOTAL", "monto": sum((f.monto for f in filas), CERO)},
+            moneda="PEN",
+            nota_vacia="Sin movimientos en el año.",
+            compacta=True,
         )
 
     cartera = Seccion(
         "Cuentas por cobrar",
         [
             Columna("moneda", "Moneda", ancho=8),
-            Columna("facturas", "Facturas", "entero", 9),
+            Columna("facturas", "Facturas", "entero", 8),
             Columna("saldo", "Por cobrar", "dinero", 14),
             Columna("vencido", "Vencido", "dinero", 14),
             Columna("a_favor", "Pagos de más", "dinero", 14),
@@ -382,25 +536,51 @@ def gerencial(datos: ResumenGerencial, *, encabezado: Sequence[str], usuario: st
             }
             for t in datos.por_cobrar
         ],
+        clave_moneda="moneda",
+        nota_vacia="No hay saldos por cobrar.",
+        compacta=True,
     )
     return Reporte(
         titulo=f"Resumen gerencial {datos.anio}",
-        nombre_archivo=f"resumen_gerencial_{datos.anio}",
-        encabezado=[
-            *encabezado,
-            "Importes en soles (dólares al tipo de cambio de cada comprobante).",
+        subtitulo="Facturación, cobranza y cartera del año",
+        nombre_archivo=f"Resumen gerencial {datos.anio}",
+        emisor=emisor,
+        parametros=[
+            ("Año", str(datos.anio)),
+            ("Importes", "En soles (dólares al tipo de cambio de cada comprobante)"),
+        ],
+        indicadores=[
+            Indicador("Facturado", datos.total_facturado, moneda="PEN"),
+            Indicador(
+                "Facturado neto", datos.total_neto, moneda="PEN", detalle="Menos notas de crédito"
+            ),
+            Indicador("Cobrado", datos.total_cobrado, moneda="PEN", destacado=True),
+            Indicador(
+                "% Cobranza",
+                _porcentaje(datos.total_cobrado, datos.total_neto),
+                "porcentaje",
+                detalle="Cobrado / facturado neto",
+            ),
+            _por_moneda(datos.por_cobrar, "saldo", "Cartera por cobrar"),
+            Indicador(
+                "Detracciones vencidas",
+                datos.detracciones_vencidas,
+                "entero",
+                detalle=f"{monto(datos.detracciones_monto_vencido, 'PEN')} · "
+                f"autodetracciones requeridas: {datos.autodetracciones_requeridas}",
+            ),
         ],
         secciones=[
             meses,
-            montos("Valor de venta por línea de servicio", "Línea de servicio", datos.por_linea),
-            montos("Cobranza por banco", "Banco", datos.por_banco),
+            montos(
+                "Valor de venta por línea de servicio",
+                "Línea de servicio",
+                "Valor de venta",
+                datos.por_linea,
+            ),
+            montos("Cobranza por banco", "Banco", "Cobrado", datos.por_banco),
             cartera,
         ],
         generado_por=usuario,
         generado_en=ahora_utc(),
-        notas=[
-            f"Detracciones vencidas: {datos.detracciones_vencidas} "
-            f"(S/ {datos.detracciones_monto_vencido:,.2f}). Autodetracciones requeridas: "
-            f"{datos.autodetracciones_requeridas}.",
-        ],
     )

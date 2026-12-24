@@ -47,6 +47,8 @@ def test_cors_permite_al_frontend_leer_el_request_id() -> None:
 
     assert respuesta.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert "X-Request-ID" in respuesta.headers["access-control-expose-headers"]
+    # y el nombre de los reportes descargados (si el frontend no está en el mismo origen).
+    assert "Content-Disposition" in respuesta.headers["access-control-expose-headers"]
 
 
 def test_cors_rechaza_origenes_no_autorizados() -> None:

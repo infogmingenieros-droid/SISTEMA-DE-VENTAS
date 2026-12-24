@@ -62,7 +62,8 @@ def crear_app(config: Settings = settings) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", CABECERA_REQUEST_ID],
-        expose_headers=[CABECERA_REQUEST_ID],
+        # Content-Disposition: el nombre de los reportes que se descargan.
+        expose_headers=[CABECERA_REQUEST_ID, "Content-Disposition"],
     )
     app.add_middleware(MiddlewareTrazabilidad)
 
