@@ -130,6 +130,27 @@ def test_ubicacion_valida_contra_el_ubigeo(db: Session) -> None:
     assert "chk_proyecto_ubicacion_codigo" in _rechazo(db, sql, p=proyecto, c="081")
 
 
+def test_ubicacion_modificada_valida_contra_el_ubigeo(db: Session) -> None:
+    """Migración 043: el trigger de UPDATE es espejo del de INSERT."""
+    f.cargar_ubigeos(db)
+    proyecto = f.crear_proyecto(db, f.crear_cliente(db))
+    db.execute(
+        text("INSERT INTO proyecto_ubicacion (IdProyecto, CodigoUbigeo) VALUES (:p, '08')"),
+        {"p": proyecto},
+    )
+    sql = (
+        "UPDATE proyecto_ubicacion SET CodigoUbigeo = :c "
+        "WHERE IdProyecto = :p AND CodigoUbigeo = '08'"
+    )
+
+    assert "no existe en el catálogo" in _signal(db, sql, p=proyecto, c="99")
+    db.execute(text(sql), {"p": proyecto, "c": "0813"})
+    codigos = db.scalars(
+        text("SELECT CodigoUbigeo FROM proyecto_ubicacion WHERE IdProyecto = :p"), {"p": proyecto}
+    ).all()
+    assert codigos == ["0813"]
+
+
 def test_linea_de_servicio_del_proyecto(db: Session) -> None:
     proyecto = f.crear_proyecto(db, f.crear_cliente(db))
 

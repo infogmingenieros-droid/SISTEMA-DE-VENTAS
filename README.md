@@ -269,7 +269,7 @@ uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers
 
 El contenedor **no** ejecuta migraciones al arrancar: se aplican a mano cuando la base está lista y revisada.
 
-1. **Carga inicial** (solo con un MySQL nuevo): restaurar un respaldo de la base depurada, con rutinas y triggers. El respaldo ya incluye la tabla de control `sis_migracion`.
+1. **Carga inicial** (solo con un MySQL nuevo): importar el respaldo limpio del sistema de ventas (ver «Respaldo limpio para una base nueva»). Ya incluye la tabla de control `sis_migracion`.
 2. **Estado y aplicación** desde el contenedor desplegado ([CLI de Railway](https://docs.railway.com/guides/cli)):
 
 ```bash
@@ -283,6 +283,29 @@ python -m app.herramientas.migrar --aplicar --confirmar-produccion     # aplica 
 ```bash
 python -m app.herramientas.crear_admin --usuario <usuario> --correo <correo> --nombre "<Nombre>"
 ```
+
+### Respaldo limpio para una base nueva
+
+`app.herramientas.exportar_ventas` genera, desde la base local ya migrada y revisada, un `.sql` con **solo el sistema de ventas**, listo para un MySQL nuevo (Railway) o un esquema propio en Aiven:
+
+```powershell
+uv run python -m app.herramientas.exportar_ventas --verificar   # respaldos/ventas_limpio_<fecha UTC>.sql
+uv run python -m app.herramientas.exportar_ventas --salida C:\ruta\ventas.sql
+```
+
+- **Incluye** las 45 tablas del sistema (23 propias, 17 heredadas que usa la API y los catálogos compartidos `bancos`, `empresaemisora`, `monedas`, `tiposcomprobante` y `ubigeo`) con sus datos; sus triggers; los 7 procedimientos propios (`sis_exigir` y `sp_validar_*`); y `sis_migracion`, para que el ejecutor de migraciones de la base nueva sepa qué versiones ya están aplicadas.
+- **Excluye** las tablas de otros sistemas de GM y las heredadas sin uso; las cláusulas `DEFINER` (los objetos quedan a nombre de quien importa); los datos de `iam_sesion`, y las credenciales. Los usuarios se conservan porque la auditoría y los registros los referencian, pero inactivos, con un hash inutilizable y con cambio de clave obligatorio. En la base nueva se crea el Administrador real con `crear_admin`, que después puede reactivar a los demás desde *Usuarios* y restablecer su clave.
+- **Salvaguardas:** se niega a correr con `ENTORNO=produccion` y exige que no haya migraciones pendientes. Si una tabla propia nueva (prefijos `iam_`, `aud_`, `cat_`, `par_`, `fac_`, `tes_`, `sis_`) no está en su lista, o una llave foránea sale del respaldo, se detiene. El archivo empieza con una verificación que detiene la importación si la base de destino no está vacía, así que nunca se mezcla con una base compartida.
+- `--verificar` lo importa en una base temporal del mismo MySQL local. Compara filas y `CHECKSUM TABLE` de cada tabla, y cuenta triggers y procedimientos. Al terminar, borra esa base. Requiere que el usuario de migraciones pueda crear bases; en el Docker local lo es `root`.
+- La carpeta `respaldos/` está en `.gitignore`: el archivo contiene datos reales y **nunca se versiona ni se comparte**.
+
+Importación en la base nueva, que debe estar vacía:
+
+```bash
+mysql --host=<host> --port=<puerto> --user=<usuario> -p --default-character-set=utf8mb4 <base> < ventas_limpio_<fecha>.sql
+```
+
+Crear triggers con el binlog activo puede exigir el privilegio `SUPER` o `log_bin_trust_function_creators=1`. En Railway el usuario `root` lo tiene; en Aiven, comprobarlo primero en un *fork* del servicio.
 
 ### Prueba local de la imagen
 
@@ -304,7 +327,7 @@ app/crud/            consultas a la base de datos
 app/models/          mapeo ORM de las tablas
 app/schemas/         contratos de entrada y salida (Pydantic)
 app/seguridad/       contraseñas, tokens, catálogo de permisos y dependencias de autorización
-app/herramientas/    migraciones y creación del primer administrador (línea de comandos)
+app/herramientas/    migraciones, primer administrador y respaldo limpio (línea de comandos)
 app/core/            configuración, conexión, errores, registro (logs) y middleware
 migrations/          cambios de esquema en SQL numerado (ver migrations/README.md)
 docs/db/esquema.sql  esquema de referencia de la base (sin datos)

@@ -29,8 +29,6 @@ class Proyecto(Base):
         SmallInteger,
         ForeignKey("cat_linea_servicio.IdLineaServicio"),
     )
-    # OBSOLETA: texto libre heredado (la usan procedimientos de consulta heredados).
-    servicio: Mapped[str | None] = mapped_column("Servicio", String(5000))
 
 
 class ProyectoContratante(Base):

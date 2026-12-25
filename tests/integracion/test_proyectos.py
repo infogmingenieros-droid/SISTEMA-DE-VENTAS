@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.integracion import fabricas as f
-from tests.integracion.conftest import CrearSesion, SesionPrueba
+from tests.integracion.conftest import CrearSesion, SesionPrueba, consultas_ejecutadas
 
 URL = "/api/v1/proyectos"
 D = Decimal
@@ -143,6 +143,43 @@ def test_listado_por_cliente_y_linea(db: Session, cliente_lector: TestClient) ->
     assert [p["id_proyecto"] for p in por_cliente["items"]] == [del_cliente]
     assert por_texto["total"] == 1
     assert por_linea["total"] == 0
+
+
+def test_listado_por_lote_igual_al_detalle(
+    db: Session, cliente_http: TestClient, ventas: SesionPrueba
+) -> None:
+    """Línea y clientes de la página en dos consultas: mismos datos que el detalle, sin N+1."""
+    f.cargar_ubigeos(db)
+    a, b, c = (f.crear_cliente(db, nombre=n) for n in ("ZETA S.A.C.", "ALFA S.A.", "BETA E.I.R.L."))
+    _proyecto(cliente_http, ventas, [a, b], nombre="P1 CON DOS CLIENTES", id_linea_servicio=1)
+    _proyecto(cliente_http, ventas, [c], nombre="P2 SIN LINEA", ubicaciones=["08"])
+    _proyecto(cliente_http, ventas, [b, c, a], nombre="P3 CON TRES", id_linea_servicio=3)
+
+    listado = cliente_http.get(URL, params={"texto": "P"}, headers=ventas.cabeceras).json()
+    assert [p["nombre"] for p in listado["items"]] == [
+        "P1 CON DOS CLIENTES",
+        "P2 SIN LINEA",
+        "P3 CON TRES",
+    ]
+    assert [c["nombre_empresa"] for c in listado["items"][2]["clientes"]] == [
+        "ALFA S.A.",
+        "BETA E.I.R.L.",
+        "ZETA S.A.C.",
+    ]
+    for item in listado["items"]:
+        detalle = cliente_http.get(f"{URL}/{item['id_proyecto']}", headers=ventas.cabeceras)
+        datos = detalle.json()
+        assert {k: datos[k] for k in item if k in datos} == item
+
+    def consultas_del_listado(limite: int) -> int:
+        with consultas_ejecutadas(db) as sentencias:
+            respuesta = cliente_http.get(
+                URL, params={"texto": "P", "limite": limite}, headers=ventas.cabeceras
+            )
+        assert len(respuesta.json()["items"]) == limite
+        return len(sentencias)
+
+    assert consultas_del_listado(3) == consultas_del_listado(1)
 
 
 def test_editar_nombre_linea_y_ambito(

@@ -11,11 +11,13 @@ Reglas:
 - Ningún registro se borra: contratos y documentos se desactivan.
 """
 
+from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errores import Conflicto, NoEncontrado, ReglaNegocio
@@ -119,14 +121,41 @@ def _clientes(db: Session, id_proyecto: int) -> list[Contratante]:
 
 
 def _resumen(db: Session, proyecto: Proyecto) -> ResumenProyecto:
-    linea = (
-        db.get(LineaServicioDB, proyecto.id_linea_servicio)
-        if proyecto.id_linea_servicio is not None
-        else None
+    return _resumenes(db, [proyecto])[0]
+
+
+def _resumenes(db: Session, proyectos: Sequence[Proyecto]) -> list[ResumenProyecto]:
+    """Línea y clientes de varios proyectos con dos consultas, en el orden recibido."""
+    if not proyectos:
+        return []
+    ids_linea = {p.id_linea_servicio for p in proyectos if p.id_linea_servicio is not None}
+    lineas = (
+        {
+            linea.id_linea_servicio: linea
+            for linea in db.scalars(
+                select(LineaServicioDB).where(LineaServicioDB.id_linea_servicio.in_(ids_linea))
+            )
+        }
+        if ids_linea
+        else {}
     )
-    return ResumenProyecto(
-        proyecto=proyecto, linea=linea, clientes=_clientes(db, proyecto.id_proyecto)
-    )
+    clientes: dict[int, list[Contratante]] = defaultdict(list)
+    filas = db.execute(
+        select(ProyectoContratante.id_proyecto, Contratante)
+        .join(Contratante, Contratante.id_contratante == ProyectoContratante.id_contratante)
+        .where(ProyectoContratante.id_proyecto.in_({p.id_proyecto for p in proyectos}))
+        .order_by(Contratante.nombre_empresa, Contratante.id_contratante)
+    ).tuples()
+    for id_proyecto, cliente in filas:
+        clientes[id_proyecto].append(cliente)
+    return [
+        ResumenProyecto(
+            proyecto=p,
+            linea=lineas.get(p.id_linea_servicio) if p.id_linea_servicio is not None else None,
+            clientes=clientes.get(p.id_proyecto, []),
+        )
+        for p in proyectos
+    ]
 
 
 def ubicaciones(db: Session, id_proyecto: int) -> list[Ubicacion]:
@@ -135,14 +164,19 @@ def ubicaciones(db: Session, id_proyecto: int) -> list[Ubicacion]:
         .where(ProyectoUbicacion.id_proyecto == id_proyecto)
         .order_by(ProyectoUbicacion.codigo_ubigeo)
     ).all()
+    if not codigos:
+        return []
+    # Un solo recorrido del catálogo: para cada código, su primer ubigeo (el de menor código).
+    filas = db.execute(
+        select(UbigeoDB.codigo, UbigeoDB.departamento, UbigeoDB.provincia, UbigeoDB.distrito)
+        .where(or_(*(UbigeoDB.codigo.like(f"{codigo}%") for codigo in codigos)))
+        .order_by(UbigeoDB.codigo)
+    ).all()
     resultado = []
     for codigo in codigos:
-        fila = db.execute(
-            select(UbigeoDB.departamento, UbigeoDB.provincia, UbigeoDB.distrito)
-            .where(UbigeoDB.codigo.like(f"{codigo}%"))
-            .order_by(UbigeoDB.codigo)
-            .limit(1)
-        ).one()
+        fila = next((f for f in filas if f.codigo.startswith(codigo)), None)
+        if fila is None:  # pragma: no cover - el trigger del ámbito lo impide
+            raise NoEncontrado("Ubigeo no encontrado.")
         resultado.append(
             Ubicacion(
                 codigo_ubigeo=codigo,
@@ -272,7 +306,7 @@ def listar(
         .limit(limite)
         .offset(desplazamiento)
     ).all()
-    return [_resumen(db, p) for p in proyectos], int(total or 0)
+    return _resumenes(db, proyectos), int(total or 0)
 
 
 # ----------------------------------------------------------------------------- validaciones

@@ -10,6 +10,7 @@ Salvaguardas:
 - Desactivar a un usuario o restablecer su clave cierra todas sus sesiones.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,16 +58,30 @@ def _obtener(db: Session, id_usuario: int, *, bloquear: bool = False) -> Usuario
 
 
 def detalle(db: Session, id_usuario: int) -> DetalleUsuario:
-    usuario = _obtener(db, id_usuario)
+    return detalles(db, [_obtener(db, id_usuario)])[0]
+
+
+def detalles(db: Session, usuarios: Sequence[UsuarioDB]) -> list[DetalleUsuario]:
+    """Roles, permisos y sesiones de varios usuarios con cuatro consultas, en su orden."""
+    ids = [u.id_usuario for u in usuarios]
     ahora = ahora_utc()
-    return DetalleUsuario(
-        usuario=usuario,
-        roles=consultas.roles_de(db, id_usuario),
-        permisos_directos=consultas.permisos_directos_de(db, id_usuario),
-        permisos_efectivos=sorted(consultas.permisos_efectivos_de(db, id_usuario)),
-        sesiones_activas=consultas.sesiones_activas(db, id_usuario, ahora),
-        bloqueado=usuario.bloqueado_hasta is not None and usuario.bloqueado_hasta > ahora,
-    )
+    roles = consultas.roles_por_usuario(db, ids)
+    directos = consultas.permisos_directos_por_usuario(db, ids)
+    de_roles = consultas.permisos_de_sus_roles_por_usuario(db, ids)
+    sesiones = consultas.sesiones_activas_por_usuario(db, ids, ahora)
+    return [
+        DetalleUsuario(
+            usuario=u,
+            roles=roles.get(u.id_usuario, []),
+            permisos_directos=directos.get(u.id_usuario, []),
+            permisos_efectivos=sorted(
+                de_roles.get(u.id_usuario, set()) | set(directos.get(u.id_usuario, []))
+            ),
+            sesiones_activas=sesiones.get(u.id_usuario, 0),
+            bloqueado=u.bloqueado_hasta is not None and u.bloqueado_hasta > ahora,
+        )
+        for u in usuarios
+    ]
 
 
 def listar(
@@ -102,7 +117,7 @@ def listar(
     usuarios = db.scalars(
         consulta.order_by(UsuarioDB.usuario).limit(limite).offset(desplazamiento)
     ).all()
-    return [detalle(db, u.id_usuario) for u in usuarios], int(total or 0)
+    return detalles(db, usuarios), int(total or 0)
 
 
 # ----------------------------------------------------------------------------- validaciones

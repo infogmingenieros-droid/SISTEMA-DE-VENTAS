@@ -11,12 +11,14 @@ TEST_DB_ADMIN_USER (por defecto `root`) y MYSQL_ROOT_PASSWORD (entorno o .env).
 
 import os
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import URL, Engine, create_engine
+from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -163,3 +165,24 @@ def cliente_lector(cliente_http: TestClient, sesion_de: CrearSesion) -> TestClie
     """Cliente HTTP autenticado como Gerencia (lectura de todos los módulos de negocio)."""
     cliente_http.headers.update(sesion_de("GERENCIA").cabeceras)
     return cliente_http
+
+
+@contextmanager
+def consultas_ejecutadas(db: Session) -> Iterator[list[str]]:
+    """Sentencias SQL que la sesión envía a la base mientras dura el bloque.
+
+    Sirve para comprobar que un listado no hace una consulta por fila (N+1): el número de
+    sentencias no debe crecer con el tamaño de la página.
+    """
+    db.flush()
+    conexion = db.connection()
+    sentencias: list[str] = []
+
+    def registrar(*args: Any) -> None:
+        sentencias.append(str(args[2]))
+
+    event.listen(conexion, "before_cursor_execute", registrar)
+    try:
+        yield sentencias
+    finally:
+        event.remove(conexion, "before_cursor_execute", registrar)

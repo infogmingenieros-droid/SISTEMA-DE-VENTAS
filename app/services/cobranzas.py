@@ -16,7 +16,8 @@
   Así dos registros simultáneos no exceden ni el saldo ni el depósito.
 """
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -132,6 +133,11 @@ def _armar_depositos(
     db: Session, filas: list[Any], *, con_aplicaciones: bool
 ) -> list[DetalleDeposito]:
     nombres = usuarios(db, (fila.DepositoBancoDB.registrado_por for fila in filas))
+    por_deposito: dict[int, list[DetalleAplicacion]] = defaultdict(list)
+    if con_aplicaciones and filas:
+        ids = [fila.DepositoBancoDB.id_deposito for fila in filas]
+        for aplicacion in aplicaciones(db, ids_deposito=ids):
+            por_deposito[aplicacion.pago.id_deposito].append(aplicacion)
     return [
         DetalleDeposito(
             deposito=fila.DepositoBancoDB,
@@ -140,11 +146,7 @@ def _armar_depositos(
             aplicado=redondear(Decimal(fila.aplicado or 0)),
             id_movimiento=fila.id_movimiento,
             registrado_por=nombres.get(fila.DepositoBancoDB.registrado_por or 0),
-            aplicaciones=(
-                aplicaciones(db, id_deposito=fila.DepositoBancoDB.id_deposito)
-                if con_aplicaciones
-                else []
-            ),
+            aplicaciones=por_deposito.get(fila.DepositoBancoDB.id_deposito, []),
         )
         for fila in filas
     ]
@@ -221,9 +223,13 @@ def listar_depositos(
 
 
 def aplicaciones(
-    db: Session, *, id_deposito: int | None = None, id_factura: int | None = None
+    db: Session,
+    *,
+    id_deposito: int | None = None,
+    id_factura: int | None = None,
+    ids_deposito: Collection[int] | None = None,
 ) -> list[DetalleAplicacion]:
-    """Pagos aplicados de un depósito o a una factura, del más antiguo al más reciente."""
+    """Pagos aplicados de uno o varios depósitos o a una factura, del más antiguo al último."""
     consulta = (
         select(
             PagoFacturaDB,
@@ -242,6 +248,8 @@ def aplicaciones(
         consulta = consulta.where(PagoFacturaDB.id_deposito == id_deposito)
     if id_factura is not None:
         consulta = consulta.where(PagoFacturaDB.id_comprobante == id_factura)
+    if ids_deposito is not None:
+        consulta = consulta.where(PagoFacturaDB.id_deposito.in_(ids_deposito))
     filas = db.execute(consulta).all()
     nombres = usuarios(db, (fila.PagoFacturaDB.aplicado_por for fila in filas))
     return [

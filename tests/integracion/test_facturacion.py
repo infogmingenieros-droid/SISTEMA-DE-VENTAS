@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 from app.core.tiempo import hoy_peru
 from app.models.auditoria import EventoAuditoriaDB
 from tests.integracion import fabricas as f
-from tests.integracion.conftest import CrearSesion, SesionPrueba, iniciar_sesion
+from tests.integracion.conftest import (
+    CrearSesion,
+    SesionPrueba,
+    consultas_ejecutadas,
+    iniciar_sesion,
+)
 
 BORRADORES = "/api/v1/borradores"
 COMPROBANTES = "/api/v1/comprobantes"
@@ -948,6 +953,51 @@ def test_listado_de_borradores_por_tipo_y_cliente(
     assert contar(tipo="FACTURA") == 1
     assert contar(id_contratante=escenario["cliente"]) == 2
     assert contar(id_contratante=f.crear_cliente(db)) == 0
+
+
+def test_listado_de_borradores_por_lote_igual_al_detalle(
+    db: Session,
+    cliente_http: TestClient,
+    ventas: SesionPrueba,
+    contabilidad: SesionPrueba,
+    escenario: dict[str, int],
+) -> None:
+    """El listado arma los borradores por lote: mismos datos que el detalle, sin N+1."""
+    factura = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    otra = _factura_emitida(cliente_http, ventas, contabilidad, _factura(escenario))
+    _borrador(cliente_http, ventas, _factura(escenario))
+    _borrador(cliente_http, ventas, _nota(factura))
+    correccion = _enviar(
+        cliente_http,
+        "POST",
+        f"{BORRADORES}/correcciones",
+        contabilidad,
+        {"id_comprobante": otra["id_comprobante"], "motivo": "Dirección equivocada"},
+    )
+    assert correccion.status_code == 201, correccion.text
+
+    listado = _enviar(cliente_http, "GET", BORRADORES, ventas).json()
+    assert listado["total"] == 3
+    for item in listado["items"]:
+        detalle = _enviar(cliente_http, "GET", f"{BORRADORES}/{item['id_borrador']}", ventas)
+        datos = detalle.json()
+        comunes = item.keys() & datos.keys()
+        assert len(comunes) >= 7
+        assert {k: datos[k] for k in comunes} == {k: item[k] for k in comunes}
+    por_tipo = {(b["tipo"], b["correccion_de"]): b for b in listado["items"]}
+    assert por_tipo[("FACTURA", otra["numero_comprobante"])]["total_estimado"] == "17700.00"
+    assert por_tipo[("FACTURA", None)]["total_estimado"] == "17700.00"
+    assert por_tipo[("NOTA_CREDITO", None)]["total_estimado"] == "1180.00"
+
+    def consultas_del_listado(limite: int) -> int:
+        with consultas_ejecutadas(db) as sentencias:
+            respuesta = cliente_http.get(
+                BORRADORES, params={"limite": limite}, headers=ventas.cabeceras
+            )
+        assert len(respuesta.json()["items"]) == limite
+        return len(sentencias)
+
+    assert consultas_del_listado(3) == consultas_del_listado(1)
 
 
 # ---------------------------------------------------------------- nota tipo 13 (ajuste de cuotas)
