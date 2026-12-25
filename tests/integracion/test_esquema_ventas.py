@@ -1,4 +1,4 @@
-"""Fase 3, saneamiento del esquema de ventas (migraciones 002 a 007).
+"""Fase 3, saneamiento del esquema de ventas (migraciones 002 a 007, y 043 antes del despliegue).
 
 Cada regla protegida por la base se prueba con datos que la cumplen y con datos que la
 violan: los triggers responden con SIGNAL 1644 y su mensaje; los CHECK, con su error.
@@ -54,8 +54,84 @@ def test_objetos_heredados_de_ventas_retirados(db: Session) -> None:
     assert not {"vistaestadofacturacion", "vista_comprobante_excel"} & vistas
     assert "pagoscuotas" not in tablas
     assert "mig002_verificar_pagoscuotas_vacia" not in rutinas
-    # Los procedimientos de otros módulos y de contratos siguen intactos.
-    assert {"insertar_contratoxproyectos", "listar_contratosdeproyectos"} <= rutinas
+    # Los procedimientos de otros módulos siguen intactos (los de contratos los retira la 043).
+    assert {"listar_bancos", "listar_empleados"} <= rutinas
+
+
+# ----------------------------------------------------------------------------- 043 saneamiento
+
+PROCEDIMIENTOS_RETIRADOS_043 = {
+    "insertar_contratoxproyectos",
+    "insertar_contratoxproyectos_v2",
+    "actualizar_contratoxproyectos",
+    "actualizar_contratoxproyectos_v2",
+    "listar_contratosdeproyectos",
+    "listar_contratosdeproyectos_v2",
+    "listar_proyectoxcontratante",
+    "obtener_proyectosxcontratante",
+    "insertar_proyectoxobjetoestudio",
+    "actualizar_proyectoxobjetoestudio",
+    "listar_objetoestudio",
+    "listar_objetoestudiosxproyecto",
+    "obtener_cantidadobjetoestudioxproyecto",
+}
+
+
+def test_procedimientos_heredados_de_ventas_retirados(db: Session) -> None:
+    rutinas = _valores(
+        db,
+        "SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()",
+    )
+
+    assert not PROCEDIMIENTOS_RETIRADOS_043 & rutinas
+    # Catálogos compartidos, otros sistemas de GM y los procedimientos propios de ventas.
+    compartidos = {"ListaDepartamentosUbigeo", "ListaProvinciaUbigeo", "ListaDistritoUbigeo"}
+    assert compartidos | {"listar_bancos", "listar_empleados"} <= rutinas
+    assert {"sis_exigir", "sp_validar_cuenta_deposito", "sp_validar_referencia_nc"} <= rutinas
+
+
+def test_indices_redundantes_retirados(db: Session) -> None:
+    indices = {
+        (str(t), str(i))
+        for t, i in db.execute(
+            text(
+                "SELECT TABLE_NAME, INDEX_NAME FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA = DATABASE()"
+            )
+        )
+    }
+
+    retirados = {
+        ("detracciones", "IdComprobante"),
+        ("pagosfactura", "IdDepositoBancario"),
+        ("contratantedirecciones", "IdContratante"),
+        ("proyectoxcontratante", "IdContratante"),
+        ("contratosdeproyectos", "IdContratante1"),
+        ("contratosdeproyectos", "IdContratoPadre"),
+        ("depositosbanco", "IdBanco"),
+        ("comprobanteconceptos", "idx_concepto_comprobante"),
+        ("comprobantesrelacionados", "idx_comprobante_rel_origen"),
+    }
+    assert not retirados & indices
+    # Los que los cubren siguen y sostienen sus llaves foráneas.
+    assert {
+        ("detracciones", "uq_detracciones_comprobante"),
+        ("pagosfactura", "uq_pagosfactura_deposito_comprobante"),
+        ("contratosdeproyectos", "idx_contrato_empresa_proyecto"),
+        ("contratosdeproyectos", "idx_contrato_padre_empresa_proyecto"),
+        ("depositosbanco", "idx_depositosbanco_banco_fecha"),
+    } <= indices
+
+
+def test_columna_servicio_del_proyecto_retirada(db: Session) -> None:
+    columnas = _valores(
+        db,
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'proyectos'",
+    )
+
+    assert "Servicio" not in columnas
+    assert {"IdProyecto", "Nombre", "IdLineaServicio"} <= columnas
 
 
 # ----------------------------------------------------------------------------- 003 catálogo
