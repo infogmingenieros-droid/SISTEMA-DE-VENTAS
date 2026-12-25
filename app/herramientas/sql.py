@@ -8,6 +8,11 @@ from collections.abc import Iterator
 _DEFINER = re.compile(r"DEFINER=([`\"])[^`\"]+\1@([`\"])[^`\"]+\2\s*")
 
 
+def quitar_definer(sentencia: str) -> str:
+    """Elimina la cláusula DEFINER: el objeto queda a nombre de quien ejecuta el script."""
+    return _DEFINER.sub("", sentencia)
+
+
 def sentencias_sql(sql: str) -> Iterator[str]:
     """Divide un script (volcado de mysqldump o migración) en sentencias.
 
@@ -28,7 +33,7 @@ def sentencias_sql(sql: str) -> Iterator[str]:
             sentencia = "\n".join(bloque).rstrip()[: -len(delimitador)].strip()
             bloque = []
             if sentencia:
-                yield _DEFINER.sub("", sentencia)
+                yield quitar_definer(sentencia)
     resto = "\n".join(bloque).strip()
     if resto:
-        yield _DEFINER.sub("", resto)
+        yield quitar_definer(resto)

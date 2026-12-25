@@ -1,6 +1,6 @@
 # Estado actual — saneamiento histórico (Fase 9)
 
-Corte: 2026-12-22 · base de desarrollo `gmingenieros` (Docker 127.0.0.1:3308) · rama `dev`.
+Corte: 2026-12-24 · base de desarrollo `gmingenieros` (Docker 127.0.0.1:3308) · rama `dev`.
 Al retomar el trabajo, leer este archivo primero. El detalle de cada hallazgo está en
 `docs/migracion-historica.md` (consultar por sección, no completo). Lo que espera decisión de Gerencia o
 Contabilidad está en `docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`.
@@ -17,7 +17,13 @@ Contabilidad está en `docs/PENDIENTES_GERENCIA_Y_CONTABILIDAD.md`.
 | 037 | 12 comprobantes 2023–2026 (8 clientes) | 038 | 13 resto de comprobantes (402/402 cubiertos) |
 | 039 | 14 detracciones (constancias SPOT) | 040 / 041 / 042 | 15A / 15B / 15C pagos y depósitos (EECC BCP y BBVA) |
 
-Suite: 936 pruebas. Migraciones 001–042 aplicadas.
+Suite: 965 pruebas (cobertura 98 %). Migraciones 001–043 aplicadas (043 = saneamiento de estructura antes del
+despliegue: 13 procedimientos heredados de ventas, trigger de UPDATE del ámbito, 9 índices redundantes y
+la columna vacía `proyectos.Servicio`; ningún dato cambia).
+
+Respaldo limpio para una base nueva (Railway o esquema propio): `python -m app.herramientas.exportar_ventas
+--verificar` → `respaldos/` (ignorada por Git): 45 tablas, 36 triggers, 7 procedimientos y `sis_migracion`;
+sin tablas de otros sistemas, sin DEFINER, sin sesiones ni credenciales (ver README, «Despliegue»).
 
 ## Cifras de control (2026-12-22, con los servicios de la API)
 
