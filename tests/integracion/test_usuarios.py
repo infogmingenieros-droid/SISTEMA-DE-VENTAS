@@ -13,7 +13,12 @@ from app.models.auditoria import EventoAuditoriaDB
 from app.services import usuarios as servicio
 from app.services.auditoria import Actor
 from tests.integracion import fabricas as f
-from tests.integracion.conftest import CrearSesion, SesionPrueba, iniciar_sesion
+from tests.integracion.conftest import (
+    CrearSesion,
+    SesionPrueba,
+    consultas_ejecutadas,
+    iniciar_sesion,
+)
 
 URL = "/api/v1/usuarios"
 CLAVE_TEMPORAL = "Temporal-Segura-2026"
@@ -142,6 +147,34 @@ def test_listado_con_filtros_y_paginacion(
     assert len(pagina["items"]) == 1
     assert pagina["total"] == 4
     assert [u["usuario"] for u in por_texto["items"]] == [admin.usuario]
+
+
+def test_listado_por_lote_igual_al_detalle(
+    db: Session, cliente_http: TestClient, admin: SesionPrueba, sesion_de: CrearSesion
+) -> None:
+    """Roles, permisos y sesiones de la página en cuatro consultas: igual que el detalle."""
+    sesion_de("CONTABILIDAD", "VENTAS")
+    sesion_de("PRACTICANTE", permisos=("comprobantes:leer", "clientes:leer"))
+    f.crear_usuario(db, roles=["GERENCIA"], activo=False)
+
+    listado = cliente_http.get(URL, headers=admin.cabeceras).json()
+    assert listado["total"] == 4
+    for item in listado["items"]:
+        detalle = cliente_http.get(f"{URL}/{item['id_usuario']}", headers=admin.cabeceras)
+        datos = detalle.json()
+        assert {k: datos[k] for k in item if k in datos} == item
+    practicante = next(u for u in listado["items"] if u["roles"] == ["PRACTICANTE"])
+    assert practicante["permisos_directos"] == ["clientes:leer", "comprobantes:leer"]
+    assert {"clientes:leer", "comprobantes:leer"} <= set(practicante["permisos_efectivos"])
+    assert practicante["sesiones_activas"] == 1
+
+    def consultas_del_listado(limite: int) -> int:
+        with consultas_ejecutadas(db) as sentencias:
+            respuesta = cliente_http.get(URL, params={"limite": limite}, headers=admin.cabeceras)
+        assert len(respuesta.json()["items"]) == limite
+        return len(sentencias)
+
+    assert consultas_del_listado(4) == consultas_del_listado(1)
 
 
 def test_usuario_inexistente(cliente_http: TestClient, admin: SesionPrueba) -> None:

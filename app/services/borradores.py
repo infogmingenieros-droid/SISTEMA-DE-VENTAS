@@ -12,7 +12,8 @@ facturas que modifica una nota) para detectar errores temprano; la emisión vuel
 validar todo con la fecha de emisión y asigna el número.
 """
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -146,11 +147,11 @@ def referencias_de(db: Session, id_borrador: int) -> list[BorradorReferenciaDB]:
 
 
 def _facturas_referidas(
-    db: Session, referencias: list[BorradorReferenciaDB]
+    comprobantes: dict[int, Comprobante], referencias: list[BorradorReferenciaDB]
 ) -> list[FacturaReferida]:
     resultado = []
     for referencia in referencias:
-        factura = db.get(Comprobante, referencia.id_factura)
+        factura = comprobantes.get(referencia.id_factura)
         if factura is None:  # pragma: no cover - la FK lo impide
             continue
         resultado.append(
@@ -171,15 +172,64 @@ def monto_minimo_detraccion(db: Session) -> Decimal:
     return parametro.valor
 
 
+class MemoCalculo:
+    """Tasas, monto mínimo de detracción y tipos de comprobante leídos una sola vez.
+
+    Un listado calcula varios borradores con la misma fecha: así no repite las mismas
+    consultas por cada uno. Una tasa inexistente se recuerda como tal.
+    """
+
+    def __init__(self, db: Session) -> None:
+        self._db = db
+        self._tasas: dict[tuple[str, str, date], Decimal | NoEncontrado] = {}
+        self._minimo: Decimal | None = None
+        self._tipos: dict[int, str] | None = None
+
+    def tasa(self, *, tributo: str, codigo: str, fecha: date) -> Decimal:
+        clave = (tributo, codigo, fecha)
+        if clave not in self._tasas:
+            try:
+                self._tasas[clave] = tasas.tasa_vigente(
+                    self._db, tributo=tributo, codigo=codigo, fecha=fecha
+                ).porcentaje
+            except NoEncontrado as exc:
+                self._tasas[clave] = exc
+        valor = self._tasas[clave]
+        if isinstance(valor, NoEncontrado):
+            raise valor
+        return valor
+
+    def monto_minimo_detraccion(self) -> Decimal:
+        if self._minimo is None:
+            self._minimo = monto_minimo_detraccion(self._db)
+        return self._minimo
+
+    def codigo_de_tipo(self, id_tipo: int) -> str:
+        if self._tipos is None:
+            self._tipos = {
+                int(i): str(c)
+                for i, c in self._db.execute(
+                    select(TipoComprobante.id_tipo_comprobante, TipoComprobante.codigo_sunat)
+                ).tuples()
+            }
+        return self._tipos.get(id_tipo, str(None))
+
+
 def calcular(
-    db: Session, borrador: BorradorDB, conceptos: list[BorradorConceptoDB], fecha: date
+    db: Session,
+    borrador: BorradorDB,
+    conceptos: list[BorradorConceptoDB],
+    fecha: date,
+    *,
+    memo: MemoCalculo | None = None,
 ) -> Calculado:
     """Totales, detracción y neto con las tasas vigentes en `fecha`. Lanza si falta una tasa."""
-    tasa_igv = tasas.tasa_vigente(db, tributo="IGV", codigo=CODIGO_IGV, fecha=fecha).porcentaje
+    memo = memo or MemoCalculo(db)
+    tasa_igv = memo.tasa(tributo="IGV", codigo=CODIGO_IGV, fecha=fecha)
     totales = calcular_totales(
         [Linea(cantidad=c.cantidad, valor_unitario=c.valor_unitario) for c in conceptos], tasa_igv
     )
-    if codigo_de_tipo(db, borrador.id_tipo_comprobante) != FACTURA:
+    if memo.codigo_de_tipo(borrador.id_tipo_comprobante) != FACTURA:
         return Calculado(
             fecha=fecha, totales=totales, codigo_detraccion=None, detraccion=None, neto=None
         )
@@ -187,9 +237,9 @@ def calcular(
     porcentaje = None
     if borrador.codigo_detraccion:
         try:
-            porcentaje = tasas.tasa_vigente(
-                db, tributo="DETRACCION", codigo=borrador.codigo_detraccion, fecha=fecha
-            ).porcentaje
+            porcentaje = memo.tasa(
+                tributo="DETRACCION", codigo=borrador.codigo_detraccion, fecha=fecha
+            )
         except NoEncontrado:
             porcentaje = None
     detraccion = calcular_detraccion(
@@ -198,7 +248,7 @@ def calcular(
         tipo_cambio=borrador.tipo_cambio,
         sujeta=borrador.codigo_detraccion is not None,
         porcentaje=porcentaje,
-        monto_minimo_soles=monto_minimo_detraccion(db),
+        monto_minimo_soles=memo.monto_minimo_detraccion(),
     )
     return Calculado(
         fecha=fecha,
@@ -210,33 +260,109 @@ def calcular(
 
 
 def detalle(db: Session, id_borrador: int) -> DetalleBorrador:
-    borrador = obtener_borrador(db, id_borrador)
-    conceptos = conceptos_de(db, id_borrador)
-    try:
-        calculo: Calculado | None = (
-            calcular(db, borrador, conceptos, hoy_peru()) if conceptos else None
-        )
-    except ErrorAplicacion:
-        calculo = None
-    cliente = db.get(Contratante, borrador.id_contratante)
-    if cliente is None:  # pragma: no cover - la FK lo impide
-        raise NoEncontrado("Cliente no encontrado.")
-    return DetalleBorrador(
-        borrador=borrador,
-        tipo="FACTURA"
-        if codigo_de_tipo(db, borrador.id_tipo_comprobante) == FACTURA
-        else "NOTA_CREDITO",
-        cliente=cliente,
-        conceptos=conceptos,
-        cuotas=cuotas_de(db, id_borrador),
-        facturas=_facturas_referidas(db, referencias_de(db, id_borrador)),
-        calculo=calculo,
-        corregido=(
-            db.get(Comprobante, borrador.id_comprobante_corregido)
-            if borrador.id_comprobante_corregido is not None
-            else None
-        ),
+    return detalles(db, [id_borrador])[0]
+
+
+def _agrupar[T](filas: Sequence[T], clave: Callable[[T], int]) -> dict[int, list[T]]:
+    """Agrupa conservando el orden de la consulta."""
+    grupos: dict[int, list[T]] = defaultdict(list)
+    for fila in filas:
+        grupos[clave(fila)].append(fila)
+    return grupos
+
+
+def detalles(db: Session, ids: Sequence[int]) -> list[DetalleBorrador]:
+    """Detalle de varios borradores, en el orden de `ids`, con un número fijo de consultas."""
+    if not ids:
+        return []
+    borradores = {
+        b.id_borrador: b
+        for b in db.scalars(select(BorradorDB).where(BorradorDB.id_borrador.in_(ids)))
+    }
+    faltantes = [i for i in ids if i not in borradores]
+    if faltantes:
+        raise NoEncontrado("Borrador no encontrado.")
+    conceptos = _agrupar(
+        db.scalars(
+            select(BorradorConceptoDB)
+            .where(BorradorConceptoDB.id_borrador.in_(ids))
+            .order_by(BorradorConceptoDB.id_borrador, BorradorConceptoDB.orden)
+        ).all(),
+        lambda c: c.id_borrador,
     )
+    cuotas = _agrupar(
+        db.scalars(
+            select(BorradorCuotaDB)
+            .where(BorradorCuotaDB.id_borrador.in_(ids))
+            .order_by(BorradorCuotaDB.id_borrador, BorradorCuotaDB.numero)
+        ).all(),
+        lambda c: c.id_borrador,
+    )
+    referencias = _agrupar(
+        db.scalars(
+            select(BorradorReferenciaDB)
+            .where(BorradorReferenciaDB.id_borrador.in_(ids))
+            .order_by(BorradorReferenciaDB.id_borrador, BorradorReferenciaDB.id_factura)
+        ).all(),
+        lambda r: r.id_borrador,
+    )
+    ids_comprobantes = {r.id_factura for grupo in referencias.values() for r in grupo} | {
+        b.id_comprobante_corregido
+        for b in borradores.values()
+        if b.id_comprobante_corregido is not None
+    }
+    comprobantes = (
+        {
+            c.id_comprobante: c
+            for c in db.scalars(
+                select(Comprobante).where(Comprobante.id_comprobante.in_(ids_comprobantes))
+            )
+        }
+        if ids_comprobantes
+        else {}
+    )
+    clientes = {
+        c.id_contratante: c
+        for c in db.scalars(
+            select(Contratante).where(
+                Contratante.id_contratante.in_({b.id_contratante for b in borradores.values()})
+            )
+        )
+    }
+    memo = MemoCalculo(db)
+    hoy = hoy_peru()
+    resultado = []
+    for id_borrador in ids:
+        borrador = borradores[id_borrador]
+        sus_conceptos = conceptos.get(id_borrador, [])
+        try:
+            calculo: Calculado | None = (
+                calcular(db, borrador, sus_conceptos, hoy, memo=memo) if sus_conceptos else None
+            )
+        except ErrorAplicacion:
+            calculo = None
+        cliente = clientes.get(borrador.id_contratante)
+        if cliente is None:  # pragma: no cover - la FK lo impide
+            raise NoEncontrado("Cliente no encontrado.")
+        resultado.append(
+            DetalleBorrador(
+                borrador=borrador,
+                tipo="FACTURA"
+                if memo.codigo_de_tipo(borrador.id_tipo_comprobante) == FACTURA
+                else "NOTA_CREDITO",
+                cliente=cliente,
+                conceptos=sus_conceptos,
+                cuotas=cuotas.get(id_borrador, []),
+                facturas=_facturas_referidas(comprobantes, referencias.get(id_borrador, [])),
+                calculo=calculo,
+                corregido=(
+                    comprobantes.get(borrador.id_comprobante_corregido)
+                    if borrador.id_comprobante_corregido is not None
+                    else None
+                ),
+            )
+        )
+    return resultado
 
 
 def listar(
@@ -265,7 +391,7 @@ def listar(
         .limit(limite)
         .offset(desplazamiento)
     ).all()
-    return [detalle(db, i) for i in ids], int(total or 0)
+    return detalles(db, ids), int(total or 0)
 
 
 # ----------------------------------------------------------------------------- validaciones

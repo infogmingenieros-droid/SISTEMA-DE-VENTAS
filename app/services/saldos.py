@@ -11,7 +11,8 @@ la misma para una factura o para un listado, para que ambos den siempre los mism
   cuentas por cobrar): solo cuentan los movimientos fechados hasta el corte.
 """
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -49,13 +50,25 @@ class Pago:
 
 def pagos(db: Session, id_factura: int) -> list[Pago]:
     """Pagos aplicados a la factura (en su moneda), del más antiguo al más reciente."""
+    return pagos_de(db, [id_factura]).get(id_factura, [])
+
+
+def pagos_de(db: Session, ids_factura: Collection[int]) -> dict[int, list[Pago]]:
+    """`pagos` de varias facturas con una sola consulta."""
+    if not ids_factura:
+        return {}
     filas = db.execute(
-        select(DepositoBancoDB.fecha_abono, PagoFacturaDB.monto_aplicado)
+        select(
+            PagoFacturaDB.id_comprobante, DepositoBancoDB.fecha_abono, PagoFacturaDB.monto_aplicado
+        )
         .join(DepositoBancoDB, DepositoBancoDB.id_deposito == PagoFacturaDB.id_deposito)
-        .where(PagoFacturaDB.id_comprobante == id_factura)
-        .order_by(DepositoBancoDB.fecha_abono, PagoFacturaDB.id_pago)
+        .where(PagoFacturaDB.id_comprobante.in_(ids_factura))
+        .order_by(PagoFacturaDB.id_comprobante, DepositoBancoDB.fecha_abono, PagoFacturaDB.id_pago)
     ).tuples()
-    return [Pago(fecha=fecha, monto=monto) for fecha, monto in filas]
+    resultado: dict[int, list[Pago]] = defaultdict(list)
+    for id_factura, fecha, monto in filas:
+        resultado[id_factura].append(Pago(fecha=fecha, monto=monto))
+    return resultado
 
 
 def tolerancias(db: Session) -> dict[str, Decimal]:

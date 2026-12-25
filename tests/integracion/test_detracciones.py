@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.tiempo import hoy_peru
 from app.models.auditoria import EventoAuditoriaDB
 from tests.integracion import fabricas as f
-from tests.integracion.conftest import CrearSesion, SesionPrueba
+from tests.integracion.conftest import CrearSesion, SesionPrueba, consultas_ejecutadas
 
 URL = "/api/v1/detracciones"
 HOY = hoy_peru()
@@ -167,6 +167,40 @@ def test_vencimientos_ordenados_y_filtrados(db: Session, cliente_lector: TestCli
     assert [d["id_comprobante"] for d in todas["items"]] == [temprana, tardia]
     assert factura_registrada not in [d["id_comprobante"] for d in todas["items"]]
     assert [d["id_comprobante"] for d in hasta_marzo["items"]] == [temprana]
+
+
+def test_listado_y_vencimientos_por_lote(db: Session, cliente_lector: TestClient) -> None:
+    """Cliente, pagos y conciliación de todas las filas en tres consultas: igual que el detalle."""
+    cliente = f.crear_cliente(db, nombre="CLIENTE CON DOS FACTURAS S.A.C.")
+    _, con_pago = _factura_con_detraccion(db, cliente=cliente, fecha=date(2026, 3, 10))
+    f.registrar_pago(db, con_pago, monto=Decimal("100.00"), fecha=date(2026, 3, 12))
+    f.registrar_pago(db, con_pago, monto=Decimal("200.00"), fecha=date(2026, 3, 20))
+    _factura_con_detraccion(db, cliente=cliente, fecha=date(2026, 3, 11))
+    _factura_con_detraccion(
+        db, fecha=date(2026, 3, 12), estado="REGISTRADA", fecha_deposito=date(2026, 3, 13)
+    )
+
+    listado = cliente_lector.get(URL).json()
+    assert listado["total"] == 3
+    for item in listado["items"]:
+        detalle = cliente_lector.get(f"{URL}/{item['id_comprobante']}").json()
+        assert {k: v for k, v in detalle.items() if k in item} == item
+    pagada = next(d for d in listado["items"] if d["id_comprobante"] == con_pago)
+    assert Decimal(pagada["pagado"]) == Decimal("300.00")
+
+    def consultas(url: str, **parametros: object) -> int:
+        with consultas_ejecutadas(db) as sentencias:
+            assert cliente_lector.get(url, params=parametros).status_code == 200
+        return len(sentencias)
+
+    listado_1, listado_3 = consultas(URL, limite=1), consultas(URL, limite=3)
+    vencimientos_con_2 = consultas(f"{URL}/vencimientos")
+    for dia in (13, 14, 15):
+        _factura_con_detraccion(db, cliente=cliente, fecha=date(2026, 3, dia))
+    db.flush()
+
+    assert listado_1 == listado_3
+    assert consultas(f"{URL}/vencimientos") == vencimientos_con_2  # 5 pendientes, mismas consultas
 
 
 # ----------------------------------------------------------------------------- constancias

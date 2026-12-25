@@ -12,6 +12,7 @@
   cliente por el mismo monto. Lo demás queda PENDIENTE u OBSERVADO para revisión manual.
 """
 
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -69,22 +70,68 @@ def contexto(db: Session) -> Contexto:
 
 
 def _conciliada(db: Session, id_detraccion: int) -> bool:
-    return (
-        db.scalar(
-            select(func.count()).where(
-                MovimientoDetraccionDB.id_detraccion == id_detraccion,
+    return id_detraccion in _conciliadas(db, [id_detraccion])
+
+
+def _conciliadas(db: Session, ids_detraccion: Collection[int]) -> set[int]:
+    """Detracciones conciliadas con un depósito del extracto."""
+    if not ids_detraccion:
+        return set()
+    return {
+        int(i)
+        for i in db.scalars(
+            select(MovimientoDetraccionDB.id_detraccion)
+            .where(
+                MovimientoDetraccionDB.id_detraccion.in_(ids_detraccion),
                 MovimientoDetraccionDB.estado == "CONCILIADO",
             )
+            .distinct()
         )
-        or 0
-    ) > 0
+        if i is not None
+    }
 
 
 def armar(
     db: Session, detraccion: Detraccion, factura: Comprobante, ctx: Contexto
 ) -> DetalleDetraccion:
-    cliente = db.get(Contratante, factura.id_contratante)
-    pagos = saldos.pagos(db, factura.id_comprobante)
+    return armar_varias(db, [(detraccion, factura)], ctx)[0]
+
+
+def armar_varias(
+    db: Session, filas: Sequence[tuple[Detraccion, Comprobante]], ctx: Contexto
+) -> list[DetalleDetraccion]:
+    """`armar` de varias detracciones con tres consultas en total, en el orden recibido."""
+    if not filas:
+        return []
+    ids_cliente = {factura.id_contratante for _, factura in filas}
+    clientes = {
+        c.id_contratante: c
+        for c in db.scalars(select(Contratante).where(Contratante.id_contratante.in_(ids_cliente)))
+    }
+    pagos_por_factura = saldos.pagos_de(db, [factura.id_comprobante for _, factura in filas])
+    conciliadas = _conciliadas(db, [d.id_detraccion for d, _ in filas])
+    return [
+        _armar(
+            detraccion,
+            factura,
+            ctx,
+            cliente=clientes.get(factura.id_contratante),
+            pagos=pagos_por_factura.get(factura.id_comprobante, []),
+            conciliada=detraccion.id_detraccion in conciliadas,
+        )
+        for detraccion, factura in filas
+    ]
+
+
+def _armar(
+    detraccion: Detraccion,
+    factura: Comprobante,
+    ctx: Contexto,
+    *,
+    cliente: Contratante | None,
+    pagos: list[saldos.Pago],
+    conciliada: bool,
+) -> DetalleDetraccion:
     pagado = sum((p.monto for p in pagos), Decimal("0.00"))
     plazo: Vencimiento | None = None
     if detraccion.estado in PENDIENTES:
@@ -108,7 +155,7 @@ def armar(
         pagado=pagado,
         plazo=plazo,
         dias_atraso=max(0, (ctx.hoy - plazo.fecha).days) if plazo else 0,
-        conciliada=_conciliada(db, detraccion.id_detraccion),
+        conciliada=conciliada,
     )
 
 
@@ -156,14 +203,14 @@ def listar(
         .offset(desplazamiento)
     ).all()
     ctx = contexto(db)
-    return [armar(db, d, c, ctx) for d, c in filas], int(total or 0)
+    return armar_varias(db, [(d, c) for d, c in filas], ctx), int(total or 0)
 
 
 def pendientes(db: Session) -> list[DetalleDetraccion]:
     """Detracciones por depositar, ordenadas por vencimiento."""
     ctx = contexto(db)
     filas = db.execute(_consulta_base().where(Detraccion.estado.in_(PENDIENTES))).all()
-    detalles = [armar(db, d, c, ctx) for d, c in filas]
+    detalles = armar_varias(db, [(d, c) for d, c in filas], ctx)
     return sorted(detalles, key=lambda d: d.plazo.fecha if d.plazo else date.max)
 
 
